@@ -33,6 +33,7 @@ pub async fn generate_zone(
     max_file_size_mb: Option<f32>,
     parquet_row_group_bytes: i64,
     parquet_compression: ParquetCompression,
+    geoparquet: bool,
 ) -> io::Result<()> {
     match format {
         OutputFormat::Parquet => {
@@ -49,6 +50,7 @@ pub async fn generate_zone(
                     max_file_size_mb,
                     parquet_row_group_bytes,
                     parquet_compression,
+                    geoparquet,
                 );
                 super::generate_zone_parquet_single(args)
                     .await
@@ -64,6 +66,7 @@ pub async fn generate_zone(
                     max_file_size_mb,
                     parquet_row_group_bytes,
                     parquet_compression,
+                    geoparquet,
                 );
                 super::generate_zone_parquet_multi(args)
                     .await

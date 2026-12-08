@@ -103,6 +103,7 @@ pub async fn generate_zone_parquet_multi(args: ZoneDfArgs) -> Result<()> {
             args.output_file_size_mb,
             args.parquet_row_group_bytes,
             args.parquet_compression,
+            args.geoparquet,
         );
 
         let writer = ParquetWriter::new(&part_args, &stats, schema.clone());

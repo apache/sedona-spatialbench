@@ -201,6 +201,18 @@ spatialbench-cli --scale-factor 1 --mb-per-file 256 --output-dir sf1-parquet
 spatialbench-cli --scale-factor 10 --mb-per-file 256 --output-dir sf10-parquet
 ```
 
+#### Write GeoParquet 2.0
+
+By default, the geometry columns (`t_pickuploc`, `t_dropoffloc`, `b_boundary`, `z_boundary`) are plain binary WKB,
+which every Parquet reader can load. The `--geoparquet` flag writes [GeoParquet 2.0](https://geoparquet.org) instead:
+the geometry columns use the Parquet `GEOMETRY` logical type, with bounding box and geometry type statistics for each
+row group, and each file carries GeoParquet `geo` metadata. Readers that support the Parquet `GEOMETRY` type or
+GeoParquet see geometry columns in longitude and latitude. Other readers should read the columns as binary.
+
+```bash
+spatialbench-cli -s 1 --tables trip,building,zone --geoparquet --output-dir sf1-geoparquet
+```
+
 #### Generate Data Directly to S3
 
 You can generate data directly to Amazon S3 or S3-compatible storage by providing an S3 URI as the output directory:
