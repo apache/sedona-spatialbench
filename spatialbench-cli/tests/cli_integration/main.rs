@@ -27,6 +27,7 @@
 mod args;
 mod digests;
 mod file_size;
+mod geoparquet;
 mod overwrite;
 mod parquet_output;
 mod parts;

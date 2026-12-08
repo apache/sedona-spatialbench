@@ -240,7 +240,14 @@ where
     match plan.output_location() {
         OutputLocation::Stdout => {
             let writer = BufWriter::with_capacity(crate::plan::PARQUET_BUFFER_SIZE, io::stdout());
-            generate_parquet(writer, sources, num_threads, plan.parquet_compression()).await
+            generate_parquet(
+                writer,
+                sources,
+                num_threads,
+                plan.parquet_compression(),
+                plan.geoparquet(),
+            )
+            .await
         }
         OutputLocation::File(path) => {
             // if the output already exists, skip running
@@ -254,7 +261,14 @@ where
                 io::Error::other(format!("Failed to create {temp_path:?}: {err}"))
             })?;
             let writer = BufWriter::with_capacity(crate::plan::PARQUET_BUFFER_SIZE, file);
-            generate_parquet(writer, sources, num_threads, plan.parquet_compression()).await?;
+            generate_parquet(
+                writer,
+                sources,
+                num_threads,
+                plan.parquet_compression(),
+                plan.geoparquet(),
+            )
+            .await?;
             // rename the temp file to the final path
             std::fs::rename(&temp_path, path).map_err(|e| {
                 io::Error::other(format!(
@@ -266,7 +280,14 @@ where
         OutputLocation::S3 { uri, path, client } => {
             info!("Writing parquet to S3: {}", uri);
             let s3_writer = S3Writer::with_client(Arc::clone(client), path);
-            generate_parquet(s3_writer, sources, num_threads, plan.parquet_compression()).await
+            generate_parquet(
+                s3_writer,
+                sources,
+                num_threads,
+                plan.parquet_compression(),
+                plan.geoparquet(),
+            )
+            .await
         }
     }
 }
