@@ -28,7 +28,8 @@
 //! one build only, because a dependency upgrade may change the bytes without
 //! changing any row.
 //!
-//! The tests generate full tables, so they are ignored by default. Run them in
+//! The small scale factor tests run with every `cargo test`. The SF1 and SF10
+//! tests generate full tables, so they are ignored by default. Run them in
 //! release mode:
 //!
 //! ```shell
@@ -41,7 +42,8 @@
 //!
 //! The zone tests download zones from Hugging Face. If a change to the rows is
 //! intended, bump `DATA_VERSION`, record the new digests in a new file and
-//! regenerate the query answers.
+//! regenerate the query answers. To see which rows changed, generate the table
+//! as tbl on both commits and compare the files.
 
 use arrow::array::{ArrayRef, AsArray, RecordBatch};
 use arrow::compute::cast;
@@ -61,16 +63,45 @@ const GENERATED_TABLES: [&str; 5] = ["vehicle", "driver", "customer", "trip", "b
 /// Zone columns that are hashed as text, in this order.
 const ZONE_TEXT_COLUMNS: [&str; 5] = ["z_gersid", "z_country", "z_region", "z_name", "z_subtype"];
 
+/// Row count and digest of `--scale-factor 1 --parts 100 --part 1` for zone.
+///
+/// A single zone part takes a different code path from a full run, and today it
+/// does not return the first hundredth of the full table. The digest is pinned
+/// so that a DataFusion upgrade that changes these rows fails the test.
+const ZONE_SF1_PART_1_OF_100: (usize, &str) = (
+    1561,
+    "dc595b6faed791281f729c9222f73acdf246bf71f30c88e51a39abe662818910",
+);
+
+#[test]
+fn small_sf_digests() {
+    // SF 0.51 is the smallest scale factor that generates building rows, and
+    // trip uses SF 0.001 to stay fast in debug builds.
+    check_generated_tables(&["vehicle", "driver", "customer", "building"], "0.51");
+    check_generated_tables(&["trip"], "0.001");
+}
+
 #[test]
 #[ignore = "generates full tables; run in release mode"]
 fn sf1_digests() {
-    check_generated_tables("1");
+    check_generated_tables(&GENERATED_TABLES, "1");
 }
 
 #[test]
 #[ignore = "generates full tables; run in release mode"]
 fn sf10_digests() {
-    check_generated_tables("10");
+    check_generated_tables(&GENERATED_TABLES, "10");
+}
+
+#[test]
+fn zone_sf1_part_1_of_100_digest() {
+    let actual = zone_digest(&["--scale-factor", "1", "--parts", "100", "--part", "1"]);
+    let (rows, sha) = ZONE_SF1_PART_1_OF_100;
+    assert_eq!(
+        actual,
+        (rows, sha.to_string()),
+        "zone rows for --parts 100 --part 1 at SF1 changed"
+    );
 }
 
 #[test]
@@ -97,15 +128,15 @@ fn zone_sf1_parquet_is_repeatable() {
     assert_parquet_repeatable(&["zone"], "1");
 }
 
-fn check_generated_tables(scale_factor: &str) {
-    let actual = GENERATED_TABLES
+fn check_generated_tables(tables: &[&str], scale_factor: &str) {
+    let actual = tables
         .iter()
         .map(|table| {
             let (rows, sha) = tbl_digest(table, scale_factor);
             format!("{table} {scale_factor} {rows} {sha}")
         })
         .collect();
-    assert_digests(&GENERATED_TABLES, scale_factor, actual);
+    assert_digests(tables, scale_factor, actual);
 }
 
 /// Hashes the tbl output of one table, in the order the CLI writes it, which is
@@ -204,20 +235,27 @@ fn hash_stream(reader: impl Read) -> (u64, String) {
     (lines, hex(&hasher.finalize()))
 }
 
-/// Hashes the zone table, one line per row in `z_zonekey` order. Each line holds
-/// the key, the text columns and the sha256 of `z_boundary`, separated by `|`.
 fn check_zone(scale_factor: &str) {
+    let (rows, sha) = zone_digest(&["--scale-factor", scale_factor]);
+    let actual = vec![format!("zone {scale_factor} {rows} {sha}")];
+    assert_digests(&["zone"], scale_factor, actual);
+}
+
+/// Generates the zone table with the given arguments and hashes it, one line per
+/// row in `z_zonekey` order. Each line holds the key, the text columns and the
+/// sha256 of `z_boundary`, separated by `|`.
+fn zone_digest(args: &[&str]) -> (usize, String) {
     let work_dir = tempdir().expect("failed to create a temporary directory");
     let status = Command::new(env!("CARGO_BIN_EXE_spatialbench-cli"))
         .current_dir(work_dir.path())
-        .args(["--scale-factor", scale_factor, "--tables", "zone"])
-        .args(["--format", "parquet", "--output-dir"])
+        .args(args)
+        .args(["--tables", "zone", "--format", "parquet", "--output-dir"])
         .arg(work_dir.path())
         .status()
         .expect("failed to start spatialbench-cli");
     assert!(
         status.success(),
-        "spatialbench-cli failed for zone at SF{scale_factor}"
+        "spatialbench-cli failed for zone {args:?}"
     );
 
     let mut lines = Vec::new();
@@ -251,12 +289,7 @@ fn check_zone(scale_factor: &str) {
     for (_, line) in &lines {
         hasher.update(line.as_bytes());
     }
-    let actual = vec![format!(
-        "zone {scale_factor} {} {}",
-        lines.len(),
-        hex(&hasher.finalize())
-    )];
-    assert_digests(&["zone"], scale_factor, actual);
+    (lines.len(), hex(&hasher.finalize()))
 }
 
 /// Compares digest lines with the ones recorded for the given tables and scale

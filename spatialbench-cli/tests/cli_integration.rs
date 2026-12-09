@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use arrow::array::RecordBatch;
 use assert_cmd::Command;
 use parquet::arrow::arrow_reader::{ArrowReaderOptions, ParquetRecordBatchReaderBuilder};
 use parquet::file::metadata::ParquetMetaDataReader;
@@ -23,83 +22,9 @@ use spatialbench::generators::TripGenerator;
 use spatialbench_arrow::{RecordBatchIterator, TripArrow};
 use std::fs;
 use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use tempfile::tempdir;
-
-/// Test TBL output for scale factor 0.51 and 0.001 using spatialbench-cli
-/// A scale factor of 0.51 is used because a sf of 0.5 and below will yield 0 results in the Building table
-#[test]
-fn test_spatialbench_cli_tbl_scale_factor_v1() {
-    // Create a temporary directory
-    let temp_dir = tempdir().expect("Failed to create temporary directory");
-
-    // Generate driver, vehicle, customer, building with scale factor 0.51
-    Command::cargo_bin("spatialbench-cli")
-        .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("0.51")
-        .arg("--format")
-        .arg("tbl")
-        .arg("--output-dir")
-        .arg(temp_dir.path())
-        .arg("--tables")
-        .arg("driver,vehicle,customer,building")
-        .assert()
-        .success();
-
-    // Generate trip with scale factor 0.01
-    Command::cargo_bin("spatialbench-cli")
-        .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("0.001")
-        .arg("--format")
-        .arg("tbl")
-        .arg("--output-dir")
-        .arg(temp_dir.path())
-        .arg("--tables")
-        .arg("trip")
-        .assert()
-        .success();
-
-    // List of expected files
-    let expected_files = vec![
-        "trip.tbl",
-        "customer.tbl",
-        "driver.tbl",
-        "vehicle.tbl",
-        "building.tbl",
-    ];
-
-    // Verify that all expected files are created
-    for file in &expected_files {
-        let generated_file = temp_dir.path().join(file);
-        assert!(
-            generated_file.exists(),
-            "File {:?} does not exist",
-            generated_file
-        );
-        let generated_contents = fs::read(generated_file).expect("Failed to read generated file");
-        let generated_contents = String::from_utf8(generated_contents)
-            .expect("Failed to convert generated contents to string");
-
-        // load the reference file
-        let reference_file = format!("../spatialbench/data/sf-v1/{}.gz", file);
-        let reference_contents = match read_gzipped_file_to_string(&reference_file) {
-            Ok(contents) => contents,
-            Err(e) => {
-                panic!("Failed to read reference file {reference_file}: {e}");
-            }
-        };
-
-        assert_eq!(
-            generated_contents, reference_contents,
-            "Contents of {:?} do not match reference",
-            file
-        );
-    }
-}
 
 /// Test that when creating output, if the file already exists it is not overwritten
 #[test]
@@ -228,112 +153,6 @@ fn test_spatialbench_cli_parquet_no_overwrite() {
     );
 }
 
-/// Test zone parquet output determinism - same data should be generated every time
-#[tokio::test]
-async fn test_zone_deterministic_parts_generation() {
-    let temp_dir1 = tempdir().expect("Failed to create temporary directory 1");
-
-    Command::cargo_bin("spatialbench-cli")
-        .expect("Binary not found")
-        .arg("--format")
-        .arg("parquet")
-        .arg("--scale-factor")
-        .arg("1.0")
-        .arg("--output-dir")
-        .arg(temp_dir1.path())
-        .arg("--tables")
-        .arg("zone")
-        .arg("--parts")
-        .arg("100")
-        .arg("--part")
-        .arg("1")
-        .assert()
-        .success();
-
-    let zone_file1 = temp_dir1.path().join("zone/zone.1.parquet");
-
-    // Reference file is a sf=0.01 zone table with z_boundary column removed
-    let reference_file = PathBuf::from("../spatialbench/data/sf-v1/zone.parquet");
-
-    assert!(
-        zone_file1.exists(),
-        "First zone.parquet file was not created"
-    );
-    assert!(
-        reference_file.exists(),
-        "Reference zone.parquet file does not exist"
-    );
-
-    let file1 = File::open(&zone_file1).expect("Failed to open generated zone.parquet file");
-    let file2 = File::open(&reference_file).expect("Failed to open reference zone.parquet file");
-
-    let reader1 = ParquetRecordBatchReaderBuilder::try_new(file1)
-        .expect("Failed to create reader for generated file")
-        .build()
-        .expect("Failed to build reader for generated file");
-
-    let reader2 = ParquetRecordBatchReaderBuilder::try_new(file2)
-        .expect("Failed to create reader for reference file")
-        .build()
-        .expect("Failed to build reader for reference file");
-
-    let batches1: Result<Vec<RecordBatch>, _> = reader1.collect();
-    let batches2: Result<Vec<RecordBatch>, _> = reader2.collect();
-
-    let batches1 = batches1.expect("Failed to read batches from generated file");
-    let batches2 = batches2.expect("Failed to read batches from reference file");
-
-    // Check that files are non-empty
-    assert!(
-        !batches1.is_empty(),
-        "Generated zone parquet file has no data"
-    );
-    assert!(
-        !batches2.is_empty(),
-        "Reference zone parquet file has no data"
-    );
-
-    // Check that both files have the same number of batches
-    assert_eq!(
-        batches1.len(),
-        batches2.len(),
-        "Different number of record batches"
-    );
-
-    // Compare each batch, excluding z_boundary column
-    for (i, (batch1, batch2)) in batches1.iter().zip(batches2.iter()).enumerate() {
-        assert_eq!(
-            batch1.num_rows(),
-            batch2.num_rows(),
-            "Batch {} has different number of rows",
-            i
-        );
-
-        let schema1 = batch1.schema();
-
-        // Compare all columns except z_boundary
-        for field in schema1.fields() {
-            let column_name = field.name();
-            if column_name == "z_boundary" {
-                continue;
-            }
-
-            let col1 = batch1
-                .column_by_name(column_name)
-                .unwrap_or_else(|| panic!("Column {} not found in generated file", column_name));
-            let col2 = batch2
-                .column_by_name(column_name)
-                .unwrap_or_else(|| panic!("Column {} not found in reference file", column_name));
-
-            assert_eq!(
-                col1, col2,
-                "Column {} differs between generated and reference files in batch {}",
-                column_name, i
-            );
-        }
-    }
-}
-
 /// Test generating the trip table using 4 parts implicitly
 #[test]
 fn test_spatialbench_cli_parts() {
@@ -359,7 +178,7 @@ fn test_spatialbench_cli_parts() {
         .assert()
         .success();
 
-    verify_table(temp_dir.path(), "trip", num_parts, "v1");
+    verify_table(temp_dir.path(), "trip", num_parts, "0.001");
 }
 
 /// Test generating the order table with multiple invocations using --parts and
@@ -399,7 +218,7 @@ fn test_spatialbench_cli_parts_explicit() {
     for thread in threads {
         thread.join().expect("Thread panicked");
     }
-    verify_table(temp_dir.path(), "trip", num_parts, "v1");
+    verify_table(temp_dir.path(), "trip", num_parts, "0.001");
 }
 
 /// Create all tables using --parts option and verify the output layouts
@@ -439,16 +258,16 @@ fn test_spatialbench_cli_parts_all_tables() {
         .assert()
         .success();
 
-    verify_table(temp_dir.path(), "trip", num_parts, "v1");
-    verify_table(temp_dir.path(), "customer", num_parts, "v1");
+    verify_table(temp_dir.path(), "trip", num_parts, "0.001");
+    verify_table(temp_dir.path(), "customer", num_parts, "0.51");
     // Note, building, vehicle and driver have only a single part regardless of --parts
-    verify_table(temp_dir.path(), "building", 1, "v1");
-    verify_table(temp_dir.path(), "vehicle", 1, "v1");
-    verify_table(temp_dir.path(), "driver", 1, "v1");
+    verify_table(temp_dir.path(), "building", 1, "0.51");
+    verify_table(temp_dir.path(), "vehicle", 1, "0.51");
+    verify_table(temp_dir.path(), "driver", 1, "0.51");
 }
 
 /// Read the N files from `output_dir/table_name/table_name.part.tbl` into a
-/// single buffer and compare them to the contents of the reference file
+/// single buffer and compare them to the same table generated in one piece
 fn verify_table(output_dir: &Path, table_name: &str, parts: usize, scale_factor: &str) {
     let mut output_contents = Vec::new();
     for part in 1..=parts {
@@ -467,9 +286,21 @@ fn verify_table(output_dir: &Path, table_name: &str, parts: usize, scale_factor:
     let output_contents =
         String::from_utf8(output_contents).expect("Failed to convert output contents to string");
 
-    // load the reference file
-    let reference_file = read_reference_file(table_name, scale_factor);
-    assert_eq!(output_contents, reference_file);
+    // generate the same table without parts
+    let unsplit = Command::cargo_bin("spatialbench-cli")
+        .expect("Binary not found")
+        .arg("--scale-factor")
+        .arg(scale_factor)
+        .arg("--format")
+        .arg("tbl")
+        .arg("--tables")
+        .arg(table_name)
+        .arg("--stdout")
+        .output()
+        .expect("Failed to run spatialbench-cli");
+    assert!(unsplit.status.success(), "spatialbench-cli failed");
+    let unsplit = String::from_utf8(unsplit.stdout).expect("Failed to convert output to string");
+    assert_eq!(output_contents, unsplit);
 }
 
 #[tokio::test]
@@ -907,29 +738,6 @@ async fn test_zone_file_size_conflicts_with_parts() {
         .assert()
         .failure()
         .stderr(predicates::str::contains("cannot be used with"));
-}
-
-fn read_gzipped_file_to_string<P: AsRef<Path>>(path: P) -> Result<String, std::io::Error> {
-    let file = File::open(path)?;
-    let mut decoder = flate2::read::GzDecoder::new(file);
-    let mut contents = Vec::new();
-    decoder.read_to_end(&mut contents)?;
-    let contents = String::from_utf8(contents)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    Ok(contents)
-}
-
-/// Reads the reference file for the specified table and scale factor.
-///
-/// example usage: `read_reference_file("trip", "0.1")`
-fn read_reference_file(table_name: &str, scale_factor: &str) -> String {
-    let reference_file = format!("../spatialbench/data/sf-{scale_factor}/{table_name}.tbl.gz");
-    match read_gzipped_file_to_string(&reference_file) {
-        Ok(contents) => contents,
-        Err(e) => {
-            panic!("Failed to read reference file {reference_file}: {e}");
-        }
-    }
 }
 
 #[derive(Debug, PartialEq)]

@@ -3570,7 +3570,6 @@ dependencies = [
  "clap",
  "datafusion",
  "env_logger",
- "flate2",
  "futures",
  "log",
  "num_cpus",
