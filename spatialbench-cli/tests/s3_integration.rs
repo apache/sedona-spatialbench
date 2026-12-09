@@ -15,16 +15,16 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Integration tests for S3 output using MinIO.
+//! Integration tests for S3 output against an S3-compatible server.
 //!
-//! These tests are `#[ignore]`d by default and only run in CI where a MinIO
-//! service container is available. They verify end-to-end S3 write support
+//! These tests are `#[ignore]`d by default and only run in CI, where an
+//! S3Mock container is available. They verify end-to-end S3 write support
 //! by running the CLI binary against a real S3-compatible object store.
 //!
 //! Required environment variables (set by CI):
 //! - `AWS_ACCESS_KEY_ID`
 //! - `AWS_SECRET_ACCESS_KEY`
-//! - `AWS_ENDPOINT` — MinIO endpoint (e.g. `http://localhost:9000`)
+//! - `AWS_ENDPOINT` — server endpoint (e.g. `http://localhost:9090`)
 //! - `AWS_REGION`
 //! - `AWS_ALLOW_HTTP=true`
 //! - `S3_TEST_BUCKET` — bucket name to write to (must already exist)
@@ -34,14 +34,14 @@ use object_store::aws::AmazonS3Builder;
 use object_store::{ObjectStore, ObjectStoreExt};
 use std::sync::Arc;
 
-/// Build an S3 client pointing at the MinIO instance, using the same env
+/// Build an S3 client pointing at the test server, using the same env
 /// vars that `spatialbench-cli` uses internally.
-fn minio_client(bucket: &str) -> Arc<dyn ObjectStore> {
+fn s3_client(bucket: &str) -> Arc<dyn ObjectStore> {
     Arc::new(
         AmazonS3Builder::from_env()
             .with_bucket_name(bucket)
             .build()
-            .expect("Failed to build MinIO client from env"),
+            .expect("Failed to build S3 client from env"),
     )
 }
 
@@ -88,7 +88,7 @@ async fn s3_parquet_output() {
         .assert()
         .success();
 
-    let client = minio_client(&bucket);
+    let client = s3_client(&bucket);
     let keys = list_keys(client.as_ref(), prefix).await;
     assert!(
         keys.iter().any(|k| k.ends_with(".parquet")),
@@ -127,7 +127,7 @@ async fn s3_csv_output() {
         .assert()
         .success();
 
-    let client = minio_client(&bucket);
+    let client = s3_client(&bucket);
     let keys = list_keys(client.as_ref(), prefix).await;
     assert!(
         keys.iter().any(|k| k.ends_with(".csv")),
@@ -166,7 +166,7 @@ async fn s3_parquet_multi_part_output() {
         .assert()
         .success();
 
-    let client = minio_client(&bucket);
+    let client = s3_client(&bucket);
     let keys = list_keys(client.as_ref(), prefix).await;
     let parquet_keys: Vec<_> = keys.iter().filter(|k| k.ends_with(".parquet")).collect();
     assert_eq!(
