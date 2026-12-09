@@ -32,6 +32,7 @@ env:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Use stable Rust
@@ -59,6 +60,7 @@ jobs:
   # Tests for spatialbench and spatialbench-arrow, including doc tests
   test-spatialbench:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Use stable Rust
@@ -77,6 +79,7 @@ jobs:
   # release mode. Debug assertions and overflow checks stay on.
   test-all-spatialbench-cli:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
       CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
