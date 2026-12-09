@@ -3579,6 +3579,7 @@ dependencies = [
  "predicates",
  "serde",
  "serde_yaml",
+ "sha2",
  "spatialbench",
  "spatialbench-arrow",
  "tempfile",
