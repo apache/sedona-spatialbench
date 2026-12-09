@@ -101,4 +101,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: All Tests (spatialbench-cli, release)
         run: cargo test --release -p spatialbench-cli
+      # SF1 rows must match the digests of the current data version, and two
+      # Parquet runs must write identical bytes. SF10 and zone are checked in
+      # data-digests.yml when a change can alter rows.
+      - name: SF1 data digests (spatialbench-cli, release)
+        run: cargo test --release -p spatialbench-cli --test data_digests -- --ignored --exact sf1_digests sf1_parquet_is_repeatable
 

@@ -78,3 +78,11 @@ pub mod q_and_a;
 pub mod random;
 pub mod spatial;
 pub mod text;
+
+/// The version of the generated rows.
+///
+/// For a given data version and scale factor, every table has the same rows,
+/// whatever the output format and however the table is split into parts. Row
+/// order and file layout may change between releases, but any change to a row
+/// value needs a new data version and new query answers.
+pub const DATA_VERSION: u32 = 1;
