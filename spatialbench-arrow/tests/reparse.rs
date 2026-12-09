@@ -117,7 +117,7 @@ impl Test {
         Self::CSV
     }
 
-    fn test<R, RI, RBI>(&self, mut row_iter: RI, mut arrow_iter: RBI)
+    fn test<R, RI, RBI>(&self, mut row_iter: RI, arrow_iter: RBI)
     where
         R: RowType,
         RI: Iterator<Item = R>,
@@ -131,7 +131,7 @@ impl Test {
             .iter()
             .any(|f| matches!(f.data_type(), arrow::datatypes::DataType::Binary));
 
-        while let Some(arrow_batch) = arrow_iter.next() {
+        for arrow_batch in arrow_iter {
             let batch_size = arrow_batch.num_rows();
 
             for (i, field) in arrow_batch.schema().fields().iter().enumerate() {

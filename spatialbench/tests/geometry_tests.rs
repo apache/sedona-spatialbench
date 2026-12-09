@@ -141,9 +141,8 @@ mod geometry_tests {
         for building in buildings {
             let polygon = &building.b_boundary;
 
-            assert_eq!(
-                crosses_dateline(polygon),
-                false,
+            assert!(
+                !crosses_dateline(polygon),
                 "Building {} polygon crosses dateline: {:?}",
                 building.b_buildingkey,
                 building.b_boundary
