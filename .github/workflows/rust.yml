@@ -32,6 +32,7 @@ env:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Use stable Rust
@@ -43,6 +44,8 @@ jobs:
         with:
           # Update this key to force a new cache
           prefix-key: "rust-lint-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run cargo-fmt
         run: cargo fmt --all -- --check
       - name: Run cargo-clippy
@@ -54,9 +57,15 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace
 
-  # Tests for spatialbench and spatialbench-arrow, including doc tests
+  # Tests for spatialbench and spatialbench-arrow, including doc tests. The
+  # generator tests build whole tables, so they run in release mode, with debug
+  # assertions and overflow checks on.
   test-spatialbench:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
     steps:
       - uses: actions/checkout@v7
       - name: Use stable Rust
@@ -65,14 +74,17 @@ jobs:
           rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: "rust-test-spatialbench-v1"
-      - name: Tests (spatialbench, spatialbench-arrow)
-        run: cargo test -p spatialbench -p spatialbench-arrow
+          prefix-key: "rust-test-spatialbench-release-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Tests (spatialbench, spatialbench-arrow, release)
+        run: cargo test --release -p spatialbench -p spatialbench-arrow
 
   # The CLI tests generate whole tables, which is several times faster in
   # release mode. Debug assertions and overflow checks stay on.
   test-all-spatialbench-cli:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
       CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
@@ -85,6 +97,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "rust-test-all-spatialbench-cli-release-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: All Tests (spatialbench-cli, release)
         run: cargo test --release -p spatialbench-cli
 
