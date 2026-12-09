@@ -49,78 +49,42 @@ jobs:
         run: cargo clippy -- -D warnings
       - name: Check
         run: cargo check --verbose --workspace --all-targets
-
-  # Tests for spatialbench
-  test-tests-spatialbench:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Use stable Rust
-        run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: "rust-test-tests-spatialbench-v1"
-      - name: Tests (spatialbench)
-        run: cargo test -p spatialbench --tests
-
-  test-doc-spatialbench:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Use stable Rust
-        run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: "rust-test-doc-spatialbench-v1"
-      - name: Doc Tests (spatialbench)
-        run: cargo test -p spatialbench --doc
-
-  test-all-spatialbench-arrow:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Use stable Rust
-        run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: "rust-test-all-spatialbench-arrow-v1"
-      - name: All Tests (spatialbench-arrow)
-        run: cargo test -p spatialbench-arrow
-
-  test-all-spatialbench-cli:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Use stable Rust
-        run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: "rust-test-all-spatialbench-cli-v1"
-      - name: All Tests (spatialbench-cli)
-        run: cargo test -p spatialbench-cli
-
-  # documentation build
-  docs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Use stable Rust
-        run: |
-          rustup toolchain install stable --no-self-update
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: "rust-docs-v1"
       - name: Build docs
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace
+
+  # Tests for spatialbench and spatialbench-arrow, including doc tests
+  test-spatialbench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use stable Rust
+        run: |
+          rustup toolchain install stable --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "rust-test-spatialbench-v1"
+      - name: Tests (spatialbench, spatialbench-arrow)
+        run: cargo test -p spatialbench -p spatialbench-arrow
+
+  # The CLI tests generate whole tables, which is several times faster in
+  # release mode. Debug assertions and overflow checks stay on.
+  test-all-spatialbench-cli:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use stable Rust
+        run: |
+          rustup toolchain install stable --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "rust-test-all-spatialbench-cli-release-v1"
+      - name: All Tests (spatialbench-cli, release)
+        run: cargo test --release -p spatialbench-cli
 
