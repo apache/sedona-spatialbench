@@ -1,0 +1,64 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Data digests
+
+# Checks that SF1 and SF10 rows, including zone, match the digests of the
+# current data version, and that two Parquet runs write identical bytes. Every
+# pull request runs the SF1 checks without zone in rust.yml. The SF10 and zone
+# checks take several minutes, so they run only on pull requests that change
+# code or dependencies that can change rows, and on every push to main. The
+# zone source data is pinned to a Hugging Face commit, so rows cannot change
+# without a change to this repository.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    paths:
+      - 'spatialbench/src/**'
+      - 'spatialbench-cli/src/zone/**'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'spatialbench-cli/tests/data-digests-*.txt'
+      - 'spatialbench-cli/tests/data_digests.rs'
+      - '.github/workflows/data-digests.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.repository }}-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  data-digests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use stable Rust
+        run: |
+          rustup toolchain install stable --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "rust-test-data-digests-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: All data digests (spatialbench-cli, release)
+        run: cargo test --release -p spatialbench-cli --test data_digests -- --ignored
