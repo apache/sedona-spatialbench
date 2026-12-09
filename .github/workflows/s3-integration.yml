@@ -78,6 +78,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "rust-test-s3-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run S3 integration tests
         env:

@@ -43,6 +43,8 @@ jobs:
         with:
           # Update this key to force a new cache
           prefix-key: "rust-lint-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run cargo-fmt
         run: cargo fmt --all -- --check
       - name: Run cargo-clippy
@@ -66,6 +68,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "rust-test-spatialbench-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Tests (spatialbench, spatialbench-arrow)
         run: cargo test -p spatialbench -p spatialbench-arrow
 
@@ -85,6 +89,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "rust-test-all-spatialbench-cli-release-v1"
+          # Pull requests read the cache from main but do not save their own
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: All Tests (spatialbench-cli, release)
         run: cargo test --release -p spatialbench-cli
 
