@@ -38,12 +38,9 @@ fn test_spatialbench_cli_tbl_no_overwrite() {
     let run_command = || {
         Command::cargo_bin("spatialbench-cli")
             .expect("Binary not found")
-            .arg("--scale-factor")
-            .arg("0.001")
-            .arg("--format")
-            .arg("tbl")
-            .arg("--tables")
-            .arg("trip")
+            .args(["--scale-factor", "0.001"])
+            .args(["--format", "tbl"])
+            .args(["--tables", "trip"])
             .arg("--output-dir")
             .arg(temp_dir.path())
             .assert()
@@ -71,22 +68,18 @@ fn test_spatialbench_cli_tbl_no_overwrite() {
     );
 }
 
-#[tokio::test]
-async fn test_zone_parquet_no_overwrite() {
+#[test]
+fn test_zone_parquet_no_overwrite() {
     let temp_dir = tempdir().expect("Failed to create temporary directory");
     let expected_file = temp_dir.path().join("zone/zone.1.parquet");
 
     let run_command = || {
         Command::cargo_bin("spatialbench-cli")
             .expect("Binary not found")
-            .arg("--scale-factor")
-            .arg("1")
-            .arg("--tables")
-            .arg("zone")
-            .arg("--parts")
-            .arg("100")
-            .arg("--part")
-            .arg("1")
+            .args(["--scale-factor", "1"])
+            .args(["--tables", "zone"])
+            .args(["--parts", "100"])
+            .args(["--part", "1"])
             .arg("--output-dir")
             .arg(temp_dir.path())
             .assert()
@@ -124,10 +117,8 @@ fn test_spatialbench_cli_parquet_no_overwrite() {
     let run_command = || {
         Command::cargo_bin("spatialbench-cli")
             .expect("Binary not found")
-            .arg("--scale-factor")
-            .arg("0.001")
-            .arg("--tables")
-            .arg("building")
+            .args(["--scale-factor", "0.001"])
+            .args(["--tables", "building"])
             .arg("--output-dir")
             .arg(temp_dir.path())
             .assert()
@@ -168,16 +159,13 @@ fn test_spatialbench_cli_parts() {
     let output_dir = temp_dir.path().to_path_buf();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("0.001")
-        .arg("--format")
-        .arg("tbl")
+        .args(["--scale-factor", "0.001"])
+        .args(["--format", "tbl"])
         .arg("--output-dir")
         .arg(&output_dir)
         .arg("--parts")
         .arg(num_parts.to_string())
-        .arg("--tables")
-        .arg("trip")
+        .args(["--tables", "trip"])
         .assert()
         .success();
 
@@ -201,18 +189,15 @@ fn test_spatialbench_cli_parts_explicit() {
             // output goes into `output_dir/orders/orders.{part}.tbl`
             Command::cargo_bin("spatialbench-cli")
                 .expect("Binary not found")
-                .arg("--scale-factor")
-                .arg("0.001")
-                .arg("--format")
-                .arg("tbl")
+                .args(["--scale-factor", "0.001"])
+                .args(["--format", "tbl"])
                 .arg("--output-dir")
                 .arg(&output_dir)
                 .arg("--parts")
                 .arg(num_parts.to_string())
                 .arg("--part")
                 .arg(part.to_string())
-                .arg("--tables")
-                .arg("trip")
+                .args(["--tables", "trip"])
                 .assert()
                 .success();
         }));
@@ -233,12 +218,9 @@ fn test_spatialbench_cli_parts_all_tables() {
     let output_dir = temp_dir.path().to_path_buf();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("0.51")
-        .arg("--format")
-        .arg("tbl")
-        .arg("--tables")
-        .arg("building,driver,vehicle,customer")
+        .args(["--scale-factor", "0.51"])
+        .args(["--format", "tbl"])
+        .args(["--tables", "building,driver,vehicle,customer"])
         .arg("--output-dir")
         .arg(&output_dir)
         .arg("--parts")
@@ -248,12 +230,9 @@ fn test_spatialbench_cli_parts_all_tables() {
 
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("0.001")
-        .arg("--format")
-        .arg("tbl")
-        .arg("--tables")
-        .arg("trip")
+        .args(["--scale-factor", "0.001"])
+        .args(["--format", "tbl"])
+        .args(["--tables", "trip"])
         .arg("--output-dir")
         .arg(&output_dir)
         .arg("--parts")
@@ -294,8 +273,7 @@ fn verify_table(output_dir: &Path, table_name: &str, parts: usize, scale_factor:
         .expect("Binary not found")
         .arg("--scale-factor")
         .arg(scale_factor)
-        .arg("--format")
-        .arg("tbl")
+        .args(["--format", "tbl"])
         .arg("--tables")
         .arg(table_name)
         .arg("--stdout")
@@ -306,17 +284,15 @@ fn verify_table(output_dir: &Path, table_name: &str, parts: usize, scale_factor:
     assert_eq!(output_contents, unsplit);
 }
 
-#[tokio::test]
-async fn test_write_parquet_trips() {
+#[test]
+fn test_write_parquet_trips() {
     // Run the CLI command to generate parquet data
     let output_dir = tempdir().unwrap();
     let output_path = output_dir.path().join("trip.parquet");
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--tables")
-        .arg("trip")
-        .arg("--scale-factor")
-        .arg("0.1")
+        .args(["--tables", "trip"])
+        .args(["--scale-factor", "0.1"])
         .arg("--output-dir")
         .arg(output_dir.path())
         .assert()
@@ -351,16 +327,14 @@ async fn test_write_parquet_trips() {
     }
 }
 
-#[tokio::test]
-async fn test_write_parquet_row_group_size_default() {
+#[test]
+fn test_write_parquet_row_group_size_default() {
     // Run the CLI command to generate parquet data with default settings
     let output_dir = tempdir().unwrap();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("trip,driver,vehicle,customer,building")
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "trip,driver,vehicle,customer,building"])
         .arg("--output-dir")
         .arg(output_dir.path())
         .assert()
@@ -393,24 +367,19 @@ async fn test_write_parquet_row_group_size_default() {
     );
 }
 
-#[tokio::test]
-async fn test_zone_write_parquet_row_group_size_default() {
+#[test]
+fn test_zone_write_parquet_row_group_size_default() {
     // Run the CLI command to generate parquet data with default settings
     let output_dir = tempdir().unwrap();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("parquet")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("zone")
+        .args(["--format", "parquet"])
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "zone"])
         .arg("--output-dir")
         .arg(output_dir.path())
-        .arg("--parts")
-        .arg("10")
-        .arg("--part")
-        .arg("1")
+        .args(["--parts", "10"])
+        .args(["--part", "1"])
         .assert()
         .success();
 
@@ -423,16 +392,14 @@ async fn test_zone_write_parquet_row_group_size_default() {
     );
 }
 
-#[tokio::test]
-async fn test_write_parquet_row_group_size_20mb() {
+#[test]
+fn test_write_parquet_row_group_size_20mb() {
     // Run the CLI command to generate parquet data with larger row group size
     let output_dir = tempdir().unwrap();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("trip,driver,vehicle,customer,building")
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "trip,driver,vehicle,customer,building"])
         .arg("--output-dir")
         .arg(output_dir.path())
         .arg("--parquet-row-group-bytes")
@@ -471,26 +438,21 @@ async fn test_write_parquet_row_group_size_20mb() {
     );
 }
 
-#[tokio::test]
-async fn test_zone_write_parquet_row_group_size_20mb() {
+#[test]
+fn test_zone_write_parquet_row_group_size_20mb() {
     // Run the CLI command to generate parquet data with larger row group size
     let output_dir = tempdir().unwrap();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("parquet")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("zone")
+        .args(["--format", "parquet"])
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "zone"])
         .arg("--output-dir")
         .arg(output_dir.path())
         .arg("--parquet-row-group-bytes")
         .arg("20000000") // 20 MB
-        .arg("--parts")
-        .arg("10")
-        .arg("--part")
-        .arg("1")
+        .args(["--parts", "10"])
+        .args(["--part", "1"])
         .assert()
         .success();
 
@@ -512,8 +474,7 @@ fn test_spatialbench_cli_part_no_parts() {
         .expect("Binary not found")
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--part")
-        .arg("42")
+        .args(["--part", "42"])
         .assert()
         .failure()
         .stderr(predicates::str::contains(
@@ -530,10 +491,8 @@ fn test_spatialbench_cli_too_many_parts() {
         .expect("Binary not found")
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--part")
-        .arg("42")
-        .arg("--parts")
-        .arg("10")
+        .args(["--part", "42"])
+        .args(["--parts", "10"])
         .assert()
         .failure()
         .stderr(predicates::str::contains(
@@ -549,10 +508,8 @@ fn test_spatialbench_cli_zero_part() {
         .expect("Binary not found")
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--part")
-        .arg("0")
-        .arg("--parts")
-        .arg("10")
+        .args(["--part", "0"])
+        .args(["--parts", "10"])
         .assert()
         .failure()
         .stderr(predicates::str::contains(
@@ -567,10 +524,8 @@ fn test_spatialbench_cli_zero_part_zero_parts() {
         .expect("Binary not found")
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--part")
-        .arg("0")
-        .arg("--parts")
-        .arg("0")
+        .args(["--part", "0"])
+        .args(["--parts", "0"])
         .assert()
         .failure()
         .stderr(predicates::str::contains(
@@ -579,24 +534,19 @@ fn test_spatialbench_cli_zero_part_zero_parts() {
 }
 
 /// Test specifying parquet options even when writing tbl output
-#[tokio::test]
-async fn test_incompatible_options_warnings() {
+#[test]
+fn test_incompatible_options_warnings() {
     let output_dir = tempdir().unwrap();
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("csv")
-        .arg("--tables")
-        .arg("trip")
-        .arg("--scale-factor")
-        .arg("0.0001")
+        .args(["--format", "csv"])
+        .args(["--tables", "trip"])
+        .args(["--scale-factor", "0.0001"])
         .arg("--output-dir")
         .arg(output_dir.path())
         // pass in parquet options that are incompatible with csv
-        .arg("--parquet-compression")
-        .arg("zstd(1)")
-        .arg("--parquet-row-group-bytes")
-        .arg("8192")
+        .args(["--parquet-compression", "zstd(1)"])
+        .args(["--parquet-row-group-bytes", "8192"])
         .assert()
         // still success, but should see warnings
         .success()
@@ -614,12 +564,9 @@ fn test_zone_generation_tbl_fails() {
 
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("tbl")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("zone")
+        .args(["--format", "tbl"])
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "zone"])
         .arg("--output-dir")
         .arg(temp_dir.path())
         .assert()
@@ -629,23 +576,19 @@ fn test_zone_generation_tbl_fails() {
         ));
 }
 
-#[tokio::test]
-async fn test_trip_output_file_size() {
+#[test]
+fn test_trip_output_file_size() {
     let temp_dir = tempdir().expect("Failed to create temporary directory");
 
     // Generate Trip table with max file size of 2MB
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("parquet")
-        .arg("--scale-factor")
-        .arg("0.01")
-        .arg("--tables")
-        .arg("trip")
+        .args(["--format", "parquet"])
+        .args(["--scale-factor", "0.01"])
+        .args(["--tables", "trip"])
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--mb-per-file")
-        .arg("2")
+        .args(["--mb-per-file", "2"])
         .assert()
         .success();
 
@@ -674,28 +617,24 @@ async fn test_trip_output_file_size() {
     assert!(file_count > 1, "Expected multiple files with 2MB limit");
 }
 
-#[tokio::test]
-async fn test_customer_output_file_size() {
+#[test]
+fn test_customer_output_file_size() {
     let temp_dir = tempdir().expect("Failed to create temporary directory");
 
     // Generate Customer table with approx file size of 1MB
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("parquet")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("customer")
+        .args(["--format", "parquet"])
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "customer"])
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--mb-per-file")
-        .arg("1")
+        .args(["--mb-per-file", "1"])
         .assert()
         .success();
 
     let customer_dir = temp_dir.path().join("customer");
-    let output_file_size_mb = 1 * 1024 * 1024; // 1MB in bytes
+    let output_file_size_mb = 1024 * 1024; // 1MB in bytes
 
     // Verify all files are under the max size
     for entry in fs::read_dir(&customer_dir).expect("Failed to read customer directory") {
@@ -719,25 +658,20 @@ async fn test_customer_output_file_size() {
     assert!(file_count > 1, "Expected multiple files with 1MB limit");
 }
 
-#[tokio::test]
-async fn test_zone_file_size_conflicts_with_parts() {
+#[test]
+fn test_zone_file_size_conflicts_with_parts() {
     let temp_dir = tempdir().expect("Failed to create temporary directory");
 
     // Should fail when both --mb-per-file and --parts are specified
     Command::cargo_bin("spatialbench-cli")
         .expect("Binary not found")
-        .arg("--format")
-        .arg("parquet")
-        .arg("--scale-factor")
-        .arg("1")
-        .arg("--tables")
-        .arg("zone")
+        .args(["--format", "parquet"])
+        .args(["--scale-factor", "1"])
+        .args(["--tables", "zone"])
         .arg("--output-dir")
         .arg(temp_dir.path())
-        .arg("--mb-per-file")
-        .arg("50")
-        .arg("--parts")
-        .arg("10")
+        .args(["--mb-per-file", "50"])
+        .args(["--parts", "10"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("cannot be used with"));
