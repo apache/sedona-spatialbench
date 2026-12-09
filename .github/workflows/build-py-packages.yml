@@ -13,9 +13,17 @@ on:
     paths:
       - 'spatialbench-cli/**'
       - '.github/workflows/build-py-packages.yml'
+  # The full wheel matrix takes over an hour of runner time, so pull requests
+  # build it only when dependencies or packaging change. Code changes are
+  # built for every platform after they merge to main.
   pull_request:
     paths:
-      - 'spatialbench-cli/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'spatialbench/Cargo.toml'
+      - 'spatialbench-arrow/Cargo.toml'
+      - 'spatialbench-cli/Cargo.toml'
+      - 'spatialbench-cli/pyproject.toml'
       - '.github/workflows/build-py-packages.yml'
   workflow_dispatch:
     inputs:
