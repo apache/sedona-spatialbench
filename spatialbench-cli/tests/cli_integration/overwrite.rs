@@ -21,122 +21,74 @@
 
 use assert_cmd::Command;
 use std::fs;
+use std::path::Path;
 use tempfile::tempdir;
 
-/// Test that when creating output, if the file already exists it is not overwritten
+/// Test that when creating tbl output, an existing file is not overwritten
 #[test]
 fn test_spatialbench_cli_tbl_no_overwrite() {
-    let temp_dir = tempdir().expect("Failed to create temporary directory");
-    let expected_file = temp_dir.path().join("trip.tbl");
-
-    let run_command = || {
-        Command::cargo_bin("spatialbench-cli")
-            .expect("Binary not found")
-            .args(["--scale-factor", "0.001"])
-            .args(["--format", "tbl"])
-            .args(["--tables", "trip"])
-            .arg("--output-dir")
-            .arg(temp_dir.path())
-            .assert()
-            .success()
-    };
-
-    run_command();
-    let original_metadata =
-        fs::metadata(&expected_file).expect("Failed to get metadata of generated file");
-    assert_eq!(original_metadata.len(), 826317);
-
-    // Run the spatialbench-cli command again with the same parameters and expect the
-    // file to not be overwritten
-    run_command();
-    let new_metadata =
-        fs::metadata(&expected_file).expect("Failed to get metadata of generated file");
-    assert_eq!(original_metadata.len(), new_metadata.len());
-    assert_eq!(
-        original_metadata
-            .modified()
-            .expect("Failed to get modified time"),
-        new_metadata
-            .modified()
-            .expect("Failed to get modified time")
+    assert_existing_file_is_kept(
+        "trip.tbl",
+        "--scale-factor 0.001 --format tbl --tables trip",
     );
 }
 
+/// Test that when creating zone output, an existing file is not overwritten
 #[test]
 fn test_zone_parquet_no_overwrite() {
-    let temp_dir = tempdir().expect("Failed to create temporary directory");
-    let expected_file = temp_dir.path().join("zone/zone.1.parquet");
-
-    let run_command = || {
-        Command::cargo_bin("spatialbench-cli")
-            .expect("Binary not found")
-            .args(["--scale-factor", "1"])
-            .args(["--tables", "zone"])
-            .args(["--parts", "100"])
-            .args(["--part", "1"])
-            .arg("--output-dir")
-            .arg(temp_dir.path())
-            .assert()
-            .success()
-    };
-
-    run_command();
-    let original_metadata =
-        fs::metadata(&expected_file).expect("Failed to get metadata of generated file");
-    assert_eq!(original_metadata.len(), 25400203);
-
-    // Run the spatialbench-cli command again with the same parameters and expect the
-    // file to not be overwritten
-    run_command();
-
-    let new_metadata =
-        fs::metadata(&expected_file).expect("Failed to get metadata of generated file");
-    assert_eq!(original_metadata.len(), new_metadata.len());
-    assert_eq!(
-        original_metadata
-            .modified()
-            .expect("Failed to get modified time"),
-        new_metadata
-            .modified()
-            .expect("Failed to get modified time")
+    assert_existing_file_is_kept(
+        "zone/zone.1.parquet",
+        "--scale-factor 1 --tables zone --parts 100 --part 1",
     );
 }
 
 /// Test that when creating Parquet output, an existing file is not overwritten
 #[test]
 fn test_spatialbench_cli_parquet_no_overwrite() {
+    assert_existing_file_is_kept("building.parquet", "--scale-factor 0.001 --tables building");
+}
+
+const PLACEHOLDER: &[u8] = b"existing file";
+
+/// Writes a placeholder to `file` in an empty output directory and runs the
+/// CLI with `args`, a whitespace-separated argument list. Checks that the
+/// placeholder is unchanged and that the CLI wrote no other file, which also
+/// shows that `file` is the path it would have written.
+fn assert_existing_file_is_kept(file: &str, args: &str) {
     let temp_dir = tempdir().expect("Failed to create temporary directory");
-    let expected_file = temp_dir.path().join("building.parquet");
+    let path = temp_dir.path().join(file);
+    fs::create_dir_all(path.parent().expect("Output file has no parent directory"))
+        .expect("Failed to create output directory");
+    fs::write(&path, PLACEHOLDER).expect("Failed to write placeholder file");
 
-    let run_command = || {
-        Command::cargo_bin("spatialbench-cli")
-            .expect("Binary not found")
-            .args(["--scale-factor", "0.001"])
-            .args(["--tables", "building"])
-            .arg("--output-dir")
-            .arg(temp_dir.path())
-            .assert()
-            .success()
-    };
+    Command::cargo_bin("spatialbench-cli")
+        .expect("Binary not found")
+        .args(args.split_whitespace())
+        .arg("--output-dir")
+        .arg(temp_dir.path())
+        .assert()
+        .success();
 
-    run_command();
-    let original_metadata =
-        fs::metadata(&expected_file).expect("Failed to get metadata of generated file");
-    assert_eq!(original_metadata.len(), 412);
-
-    // Run the spatialbench-cli command again with the same parameters and expect the
-    // file to not be overwritten
-    run_command();
-
-    let new_metadata =
-        fs::metadata(&expected_file).expect("Failed to get metadata of generated file");
-    assert_eq!(original_metadata.len(), new_metadata.len());
     assert_eq!(
-        original_metadata
-            .modified()
-            .expect("Failed to get modified time"),
-        new_metadata
-            .modified()
-            .expect("Failed to get modified time")
+        fs::read(&path).expect("Failed to read output file"),
+        PLACEHOLDER,
+        "{file} was overwritten"
     );
+    assert_eq!(files_under(temp_dir.path(), temp_dir.path()), vec![file]);
+}
+
+/// Returns the paths of all files under `dir`, relative to `root` and sorted.
+fn files_under(dir: &Path, root: &Path) -> Vec<String> {
+    let mut files = vec![];
+    for entry in fs::read_dir(dir).expect("Failed to read directory") {
+        let path = entry.expect("Failed to read directory entry").path();
+        if path.is_dir() {
+            files.extend(files_under(&path, root));
+        } else {
+            let relative = path.strip_prefix(root).expect("Path is under root");
+            files.push(relative.to_string_lossy().into_owned());
+        }
+    }
+    files.sort();
+    files
 }

@@ -85,28 +85,28 @@ fn test_write_parquet_row_group_size_default() {
         .assert()
         .success();
 
-    expect_row_group_sizes(
+    expect_row_group_counts(
         output_dir.path(),
         vec![
             RowGroups {
                 table: "customer",
-                row_group_bytes: vec![2599669],
+                row_groups: 1,
             },
             RowGroups {
                 table: "trip",
-                row_group_bytes: vec![123493205, 123460055, 123449607, 123465483],
+                row_groups: 4,
             },
             RowGroups {
                 table: "driver",
-                row_group_bytes: vec![41361],
+                row_groups: 1,
             },
             RowGroups {
                 table: "vehicle",
-                row_group_bytes: vec![5214],
+                row_groups: 1,
             },
             RowGroups {
                 table: "building",
-                row_group_bytes: vec![2492359],
+                row_groups: 1,
             },
         ],
     );
@@ -128,11 +128,11 @@ fn test_zone_write_parquet_row_group_size_default() {
         .assert()
         .success();
 
-    expect_row_group_sizes(
+    expect_row_group_counts(
         output_dir.path(),
         vec![RowGroups {
             table: "zone/zone.1",
-            row_group_bytes: vec![86288517],
+            row_groups: 1,
         }],
     );
 }
@@ -152,32 +152,28 @@ fn test_write_parquet_row_group_size_20mb() {
         .assert()
         .success();
 
-    expect_row_group_sizes(
+    expect_row_group_counts(
         output_dir.path(),
         vec![
             RowGroups {
                 table: "customer",
-                row_group_bytes: vec![2599669],
+                row_groups: 1,
             },
             RowGroups {
                 table: "trip",
-                row_group_bytes: vec![
-                    24356144, 24356407, 24345650, 24343404, 24348327, 24330535, 24353663, 24337733,
-                    24340689, 24356034, 24332349, 24340694, 24343446, 24356122, 24356250, 24340986,
-                    24345859, 24333134, 24343026, 24356402, 24346155,
-                ],
+                row_groups: 21,
             },
             RowGroups {
                 table: "driver",
-                row_group_bytes: vec![41361],
+                row_groups: 1,
             },
             RowGroups {
                 table: "vehicle",
-                row_group_bytes: vec![5214],
+                row_groups: 1,
             },
             RowGroups {
                 table: "building",
-                row_group_bytes: vec![2492359],
+                row_groups: 1,
             },
         ],
     );
@@ -201,11 +197,11 @@ fn test_zone_write_parquet_row_group_size_20mb() {
         .assert()
         .success();
 
-    expect_row_group_sizes(
+    expect_row_group_counts(
         output_dir.path(),
         vec![RowGroups {
             table: "zone/zone.1",
-            row_group_bytes: vec![15428592, 17250042, 19338201, 17046885, 17251978],
+            row_groups: 5,
         }],
     );
 }
@@ -213,13 +209,17 @@ fn test_zone_write_parquet_row_group_size_20mb() {
 #[derive(Debug, PartialEq)]
 struct RowGroups {
     table: &'static str,
-    /// total bytes in each row group
-    row_group_bytes: Vec<i64>,
+    /// number of row groups in the file
+    row_groups: usize,
 }
 
 /// For each table in tables, check that the parquet file in output_dir has
-/// a file with the expected row group sizes.
-fn expect_row_group_sizes(output_dir: &Path, expected_row_groups: Vec<RowGroups>) {
+/// the expected number of row groups.
+///
+/// The number of row groups comes from the row count and the row group size
+/// option. Byte sizes aren't checked, because they change with the parquet
+/// crate version even when every row is the same.
+fn expect_row_group_counts(output_dir: &Path, expected_row_groups: Vec<RowGroups>) {
     let mut actual_row_groups = vec![];
     for table in &expected_row_groups {
         let output_path = output_dir.join(format!("{}.parquet", table.table));
@@ -228,17 +228,14 @@ fn expect_row_group_sizes(output_dir: &Path, expected_row_groups: Vec<RowGroups>
             "Expected parquet file {:?} to exist",
             output_path
         );
-        // read the metadata to get the row group size
+        // read the metadata to get the number of row groups
         let file = File::open(&output_path).expect("Failed to open parquet file");
         let mut metadata_reader = ParquetMetaDataReader::new();
         metadata_reader.try_parse(&file).unwrap();
         let metadata = metadata_reader.finish().unwrap();
-        let row_groups = metadata.row_groups();
-        let actual_row_group_bytes: Vec<_> =
-            row_groups.iter().map(|rg| rg.total_byte_size()).collect();
         actual_row_groups.push(RowGroups {
             table: table.table,
-            row_group_bytes: actual_row_group_bytes,
+            row_groups: metadata.num_row_groups(),
         })
     }
     // compare the expected and actual row groups debug print actual on failure
