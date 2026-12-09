@@ -26,6 +26,9 @@ use std::path::Path;
 use std::sync::Arc;
 use tempfile::tempdir;
 
+mod digests;
+mod s3;
+
 /// Test that when creating output, if the file already exists it is not overwritten
 #[test]
 fn test_spatialbench_cli_tbl_no_overwrite() {

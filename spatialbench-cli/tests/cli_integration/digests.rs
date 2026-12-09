@@ -33,7 +33,7 @@
 //! release mode:
 //!
 //! ```shell
-//! cargo test --release -p spatialbench-cli --test data_digests -- --ignored
+//! cargo test --release -p spatialbench-cli --test cli_integration -- --ignored digests::
 //! ```
 //!
 //! The digests were recorded on Linux. On macOS the SF1 and SF10 trip digests

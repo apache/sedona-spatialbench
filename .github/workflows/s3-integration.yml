@@ -26,7 +26,7 @@ on:
       - 'spatialbench-cli/src/runner.rs'
       - 'spatialbench-cli/src/output_plan.rs'
       - 'spatialbench-cli/src/main.rs'
-      - 'spatialbench-cli/tests/s3_integration.rs'
+      - 'spatialbench-cli/tests/cli_integration/s3.rs'
       - '.github/workflows/s3-integration.yml'
   pull_request:
     paths:
@@ -34,7 +34,7 @@ on:
       - 'spatialbench-cli/src/runner.rs'
       - 'spatialbench-cli/src/output_plan.rs'
       - 'spatialbench-cli/src/main.rs'
-      - 'spatialbench-cli/tests/s3_integration.rs'
+      - 'spatialbench-cli/tests/cli_integration/s3.rs'
       - '.github/workflows/s3-integration.yml'
   workflow_dispatch:
 
@@ -90,4 +90,4 @@ jobs:
           AWS_REGION: us-east-1
           AWS_ALLOW_HTTP: "true"
           S3_TEST_BUCKET: spatialbench-test
-        run: cargo test -p spatialbench-cli --test s3_integration -- --ignored
+        run: cargo test -p spatialbench-cli --test cli_integration -- --ignored 's3::'

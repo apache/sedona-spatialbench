@@ -34,7 +34,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'spatialbench-cli/tests/data-digests-*.txt'
-      - 'spatialbench-cli/tests/data_digests.rs'
+      - 'spatialbench-cli/tests/cli_integration/digests.rs'
       - '.github/workflows/data-digests.yml'
   workflow_dispatch:
 
@@ -61,4 +61,4 @@ jobs:
           # Pull requests read the cache from main but do not save their own
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: All data digests (spatialbench-cli, release)
-        run: cargo test --release -p spatialbench-cli --test data_digests -- --ignored
+        run: cargo test --release -p spatialbench-cli --test cli_integration -- --ignored 'digests::'
