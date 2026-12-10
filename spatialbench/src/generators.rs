@@ -1505,10 +1505,10 @@ mod tests {
         let first = &customers[0];
         assert_eq!(first.c_custkey, 1);
         assert_eq!(first.c_name.to_string(), "Customer#000000001");
-        assert!(first.c_address.to_string().len() > 0);
+        assert!(!first.c_address.to_string().is_empty());
         assert!(!first.c_nation.is_empty());
         assert!(!first.c_region.is_empty());
-        assert!(first.c_phone.to_string().len() > 0);
+        assert!(!first.c_phone.to_string().is_empty());
 
         // Verify the string format matches the expected pattern
         let expected_pattern = format!(
