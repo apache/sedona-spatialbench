@@ -897,7 +897,6 @@ pub struct TripGenerator {
     part: i32,
     part_count: i32,
     distributions: Distributions,
-    text_pool: TextPool,
     distance_kde: crate::kde::DistanceKDE,
     spatial_gen: SpatialGenerator,
     continent_cdf: Vec<WeightedTarget>,
@@ -934,7 +933,7 @@ impl TripGenerator {
         part: i32,
         part_count: i32,
         distributions: &'b Distributions,
-        text_pool: &'b TextPool,
+        _text_pool: &'b TextPool,
         distance_kde: crate::kde::DistanceKDE,
         spatial_gen: SpatialGenerator,
     ) -> TripGenerator {
@@ -951,7 +950,6 @@ impl TripGenerator {
             part,
             part_count,
             distributions: distributions.clone(),
-            text_pool: text_pool.clone(),
             distance_kde,
             spatial_gen,
             continent_cdf,
@@ -967,7 +965,6 @@ impl TripGenerator {
     pub fn iter(&self) -> TripGeneratorIterator {
         TripGeneratorIterator::new(
             &self.distributions,
-            &self.text_pool,
             self.scale_factor,
             GenerateUtils::calculate_start_index(
                 Self::SCALE_BASE,
@@ -1025,7 +1022,6 @@ impl TripGeneratorIterator {
     #[allow(clippy::too_many_arguments)]
     fn new(
         _distributions: &Distributions,
-        _text_pool: &TextPool,
         scale_factor: f64,
         start_index: i64,
         row_count: i64,
