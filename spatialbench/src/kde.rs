@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use rand::rngs::StdRng;
+use crate::chacha::LazyChaCha12Rng;
 use rand::{Rng, SeedableRng};
 
 #[derive(Debug, Clone)]
@@ -30,7 +30,7 @@ impl DistanceKDE {
     }
 
     pub fn generate(&self, seed: u64) -> f64 {
-        let mut rng = StdRng::seed_from_u64(seed);
+        let mut rng = LazyChaCha12Rng::seed_from_u64(seed);
         let u: f64 = rng.gen();
 
         let mut low = 0;

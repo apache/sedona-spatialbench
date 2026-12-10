@@ -68,6 +68,7 @@
 //!
 //! If you want an easy way to generate the SpatialBench dataset for usage with external
 //! systems you can use CLI tool instead.
+pub mod chacha;
 pub mod csv;
 pub mod dates;
 pub mod decimal;

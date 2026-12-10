@@ -15,13 +15,13 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use rand::rngs::StdRng;
+use crate::chacha::LazyChaCha12Rng;
 use rand::{Rng, SeedableRng};
 use std::f64::consts::PI;
 
 #[inline]
-pub fn seeded_rng(seed: u64) -> StdRng {
-    StdRng::seed_from_u64(seed)
+pub fn seeded_rng(seed: u64) -> LazyChaCha12Rng {
+    LazyChaCha12Rng::seed_from_u64(seed)
 }
 
 #[inline]
@@ -38,7 +38,7 @@ pub fn spider_seed_for_index(index: u64, global_seed: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-pub fn rand_normal(rng: &mut StdRng, mu: f64, sigma: f64) -> f64 {
+pub fn rand_normal<R: Rng + ?Sized>(rng: &mut R, mu: f64, sigma: f64) -> f64 {
     let u1: f64 = rng.gen();
     let u2: f64 = rng.gen();
     mu + sigma * (-2.0 * libm::log(u1)).sqrt() * libm::cos(2.0 * PI * u2)
@@ -60,7 +60,7 @@ pub fn u01_from_seed(seed: u64) -> f64 {
 }
 
 #[inline]
-pub fn gauss_around(rng: &mut StdRng, center: (f64, f64), sigma: f64) -> (f64, f64) {
+pub fn gauss_around<R: Rng + ?Sized>(rng: &mut R, center: (f64, f64), sigma: f64) -> (f64, f64) {
     let (cx, cy) = center;
     let dx = rand_normal(rng, 0.0, sigma);
     let dy = rand_normal(rng, 0.0, sigma);

@@ -23,7 +23,6 @@ use crate::spatial::utils::{
 };
 use crate::spatial::{DistributionParams, SpatialConfig};
 use geo::Geometry;
-use rand::rngs::StdRng;
 use rand::Rng;
 use std::sync::OnceLock;
 
@@ -329,7 +328,7 @@ fn get_or_create_hier_cache(
     })
 }
 
-fn spider_bit(rng: &mut StdRng, prob: f64, digits: u32) -> f64 {
+fn spider_bit<R: Rng + ?Sized>(rng: &mut R, prob: f64, digits: u32) -> f64 {
     (1..=digits)
         .map(|i| {
             if rng.gen::<f64>() < prob {
