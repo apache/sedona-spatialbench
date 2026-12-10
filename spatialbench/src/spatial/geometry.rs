@@ -22,17 +22,16 @@ use crate::spatial::utils::{
 use crate::spatial::{GeomType, SpatialConfig};
 use geo::orient::Direction;
 use geo::{coord, Geometry, LineString, Orient, Point, Polygon};
-use rand::rngs::StdRng;
 use rand::Rng;
 use std::f64::consts::PI;
 
 pub const GEOMETRY_PRECISION: f64 = 1_000_000_000.0;
 
-pub fn emit_geom(
+pub fn emit_geom<R: Rng + ?Sized>(
     center01: (f64, f64),
     geom_type: GeomType,
     config: &SpatialConfig,
-    rng: &mut StdRng,
+    rng: &mut R,
     m: &[f64; 6],
 ) -> Geometry {
     match geom_type {
@@ -49,10 +48,10 @@ pub fn generate_point_geom(center: (f64, f64), m: &[f64; 6]) -> Geometry {
     Geometry::Point(Point::new(x, y))
 }
 
-pub fn generate_box_geom(
+pub fn generate_box_geom<R: Rng + ?Sized>(
     center: (f64, f64),
     config: &SpatialConfig,
-    rng: &mut StdRng,
+    rng: &mut R,
     m: &[f64; 6],
 ) -> Geometry {
     let half_width = rng.gen::<f64>() * config.width / 2.0;
@@ -84,10 +83,10 @@ pub fn generate_box_geom(
     Geometry::Polygon(polygon)
 }
 
-pub fn generate_polygon_geom(
+pub fn generate_polygon_geom<R: Rng + ?Sized>(
     center: (f64, f64),
     config: &SpatialConfig,
-    rng: &mut StdRng,
+    rng: &mut R,
     m: &[f64; 6],
 ) -> Geometry {
     let min_segs = 3;

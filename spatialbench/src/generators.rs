@@ -16,6 +16,7 @@
 // under the License.
 
 //! Generators for each Spatial Bench Tables
+use crate::chacha::LazyChaCha12Rng;
 use crate::dates;
 use crate::dates::{GenerateUtils, TPCHDate};
 use crate::decimal::TPCHDecimal;
@@ -32,7 +33,6 @@ use crate::spatial::utils::{hash_to_unit_u64, spider_seed_for_index, wrap_around
 use crate::spatial::{ContinentAffines, SpatialDefaults, SpatialGenerator};
 use crate::text::TextPool;
 use geo::Point;
-use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::convert::TryInto;
 use std::fmt;
@@ -1128,7 +1128,7 @@ impl TripGeneratorIterator {
 
         // Generate dropoff using angle and distance
         let angle_seed = spider_seed_for_index(trip_key as u64, 1234);
-        let mut angle_rng = StdRng::seed_from_u64(angle_seed);
+        let mut angle_rng = LazyChaCha12Rng::seed_from_u64(angle_seed);
         let angle: f64 = angle_rng.gen::<f64>() * std::f64::consts::TAU;
 
         let mut dropoff_x = pickuploc.x() + distance_value * libm::cos(angle);
