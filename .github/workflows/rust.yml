@@ -106,4 +106,3 @@ jobs:
       # data-digests.yml when a change can alter rows.
       - name: SF1 data digests (spatialbench-cli, release)
         run: cargo test --release -p spatialbench-cli --test cli_integration -- --ignored --exact digests::sf1_digests digests::sf1_parquet_is_repeatable
-
