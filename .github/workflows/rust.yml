@@ -105,5 +105,5 @@ jobs:
       # Parquet runs must write identical bytes. SF10 and zone are checked in
       # data-digests.yml when a change can alter rows.
       - name: SF1 data digests (spatialbench-cli, release)
-        run: cargo test --release -p spatialbench-cli --test data_digests -- --ignored --exact sf1_digests sf1_parquet_is_repeatable
+        run: cargo test --release -p spatialbench-cli --test cli_integration -- --ignored --exact digests::sf1_digests digests::sf1_parquet_is_repeatable
 

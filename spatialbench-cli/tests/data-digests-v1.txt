@@ -16,7 +16,7 @@
 # under the License.
 
 # Digests of the rows in SpatialBench data version 1, checked by
-# tests/data_digests.rs.
+# tests/cli_integration/digests.rs.
 #
 # Each line holds a table, a scale factor, the row count and the sha256 of the
 # rows in primary key order, written in the tbl text format. Each zone row is
