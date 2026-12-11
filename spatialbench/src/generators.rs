@@ -1131,10 +1131,10 @@ impl TripGeneratorIterator {
         let mut angle_rng = StdRng::seed_from_u64(angle_seed);
         let angle: f64 = angle_rng.gen::<f64>() * std::f64::consts::TAU;
 
-        let mut dropoff_x = pickuploc.x() + distance_value * angle.cos();
+        let mut dropoff_x = pickuploc.x() + distance_value * libm::cos(angle);
         dropoff_x = wrap_around_longitude(dropoff_x);
 
-        let mut dropoff_y = pickuploc.y() + distance_value * angle.sin();
+        let mut dropoff_y = pickuploc.y() + distance_value * libm::sin(angle);
 
         // Hard code coordinate precision to 8 decimal places - millimeter level precision for WGS 84
         dropoff_x = (dropoff_x * 100_000_000.0).round() / 100_000_000.0;

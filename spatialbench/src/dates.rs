@@ -83,7 +83,7 @@ impl GenerateUtils {
         log_scale: bool,
     ) -> i64 {
         let total_row_count = if log_scale {
-            (scale_base as f64 * (1.0 + scale_factor.log2())) as i64
+            (scale_base as f64 * (1.0 + libm::log2(scale_factor))) as i64
         } else {
             (scale_base as f64 * scale_factor) as i64
         };
