@@ -384,8 +384,9 @@ impl<'a> DriverGenerator<'a> {
     /// Base scale for Driver generation
     const SCALE_BASE: i32 = 500;
 
-    /// Base scale for vehicle-driver generation
-    const DRIVERS_PER_VEHICLE: i32 = 4;
+    /// Number of drivers of each vehicle. The driver table is 5 times the
+    /// size of the vehicle table, so every driver belongs to one vehicle.
+    const DRIVERS_PER_VEHICLE: i32 = 5;
 
     // Constants for Driver generation
     const ACCOUNT_BALANCE_MIN: i32 = -99999;
@@ -564,11 +565,12 @@ impl<'a> DriverGeneratorIterator<'a> {
         }
     }
 
-    /// Selects a driver for a vehicle, with drivers table 5x the size of vehicles table
+    /// Returns driver `driver_number` (from 0 to 4) of a vehicle.
+    ///
+    /// The five drivers of every vehicle together cover the whole driver table
+    /// once.
     pub fn select_driver(vehicle_key: i64, driver_number: i64, scale_factor: f64) -> i64 {
-        // Use supplier generator's scale base
-        let mut driver_count = (VehicleGenerator::SCALE_BASE as f64 * scale_factor) as i64;
-        driver_count = driver_count.max(1);
+        let driver_count = ((DriverGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
         ((vehicle_key
             + (driver_number
                 * ((driver_count / DriverGenerator::DRIVERS_PER_VEHICLE as i64)
@@ -917,6 +919,7 @@ impl TripGenerator {
     // Streams of the columns drawn with [`row_bounded`], one per column.
     const CUSTOMER_KEY_STREAM: u64 = 0x86aa_064a_2eab_cb6a;
     const VEHICLE_KEY_STREAM: u64 = 0x7ceb_3add_169b_cf41;
+    const DRIVER_NUMBER_STREAM: u64 = 0xaf44_bb5b_f10e_4d63;
     const PICKUP_DATE_STREAM: u64 = 0xf390_ebb2_0b04_8aeb;
     const PICKUP_TIME_STREAM: u64 = 0x809a_23f0_c17c_ff5e;
     const FARE_PER_MILE_STREAM: u64 = 0xf72e_2082_6d2e_0d06;
@@ -1078,7 +1081,14 @@ impl TripGeneratorIterator {
             1,
             self.max_vehicle_key,
         );
-        let driver_key = DriverGeneratorIterator::select_driver(vehicle_key, 0, self.scale_factor);
+        let driver_number = row_bounded(
+            TripGenerator::DRIVER_NUMBER_STREAM,
+            row,
+            0,
+            DriverGenerator::DRIVERS_PER_VEHICLE as i64 - 1,
+        );
+        let driver_key =
+            DriverGeneratorIterator::select_driver(vehicle_key, driver_number, self.scale_factor);
 
         let pickup_date_value = row_bounded(
             TripGenerator::PICKUP_DATE_STREAM,
@@ -1535,7 +1545,27 @@ mod tests {
         // Check first Trip
         let first = &trips[1];
         assert_eq!(first.t_tripkey, 2);
-        assert_eq!(first.to_string(), "2|25|1|1|1992-07-13 22:14:06|1992-07-13 22:55:49|0.03|0.00|0.04|0.01|POINT(94.423867952 29.887250009)|POINT(94.43760277 29.88940658)|");
+        assert_eq!(first.to_string(), "2|25|2|1|1992-07-13 22:14:06|1992-07-13 22:55:49|0.03|0.00|0.04|0.01|POINT(94.423867952 29.887250009)|POINT(94.43760277 29.88940658)|");
+    }
+
+    #[test]
+    fn test_vehicle_drivers_cover_the_driver_table() {
+        let mut drivers: Vec<i64> = (1..=100)
+            .flat_map(|vehicle| {
+                (0..5).map(move |n| DriverGeneratorIterator::select_driver(vehicle, n, 1.0))
+            })
+            .collect();
+        drivers.sort();
+        assert_eq!(drivers, (1..=500).collect::<Vec<_>>());
+
+        // At SF 0.01 there is 1 vehicle and 5 drivers, and trips use all 5.
+        let mut trip_drivers: Vec<i64> = TripGenerator::new(0.01, 1, 1)
+            .iter()
+            .map(|trip| trip.t_driverkey)
+            .collect();
+        trip_drivers.sort();
+        trip_drivers.dedup();
+        assert_eq!(trip_drivers, vec![1, 2, 3, 4, 5]);
     }
 
     #[test]
