@@ -1338,7 +1338,7 @@ impl<'a> BuildingGenerator<'a> {
         BuildingGeneratorIterator::new(
             self.distributions,
             self.text_pool,
-            GenerateUtils::calculate_start_index(
+            GenerateUtils::calculate_logarithmic_start_index(
                 Self::SCALE_BASE,
                 self.scale_factor,
                 self.part,
@@ -1564,6 +1564,20 @@ mod tests {
         let first = &trips[1];
         assert_eq!(first.t_tripkey, 2);
         assert_eq!(first.to_string(), "2|172|1|1|1997-12-24 08:47:14|1997-12-24 09:28:57|0.03|0.00|0.04|0.01|POINT(94.423867952 29.887250009)|POINT(94.43760277 29.88940658)|");
+    }
+
+    #[test]
+    fn test_building_parts_match_the_full_table() {
+        // Building rows scale with log2 of the scale factor, so at SF10 the
+        // parts must start from that row count, not from 20,000 * SF.
+        let rows = |part, part_count| {
+            BuildingGenerator::new(10.0, part, part_count)
+                .iter()
+                .map(|building| building.to_string())
+                .collect::<Vec<_>>()
+        };
+        let parts: Vec<String> = (1..=3).flat_map(|part| rows(part, 3)).collect();
+        assert_eq!(parts, rows(1, 1));
     }
 
     #[test]
