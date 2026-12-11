@@ -37,7 +37,7 @@ fn spherical_bbox_weight(west: f64, east: f64, south: f64, north: f64) -> f64 {
     let deg2rad = PI / 180.0;
     let width = (east - west).abs() * deg2rad;
     let (phi_s, phi_n) = (south * deg2rad, north * deg2rad);
-    let band = (phi_n.sin() - phi_s.sin()).max(0.0);
+    let band = (libm::sin(phi_n) - libm::sin(phi_s)).max(0.0);
     (width * band).max(0.0)
 }
 

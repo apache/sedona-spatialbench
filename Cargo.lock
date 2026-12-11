@@ -3542,6 +3542,7 @@ name = "spatialbench"
 version = "0.3.0"
 dependencies = [
  "geo",
+ "libm",
  "once_cell",
  "rand 0.8.8",
  "serde",
