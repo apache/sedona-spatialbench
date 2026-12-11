@@ -16,8 +16,6 @@
 // under the License.
 
 //! [`TPCHDate`] and date handling
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
 use std::{
     fmt::{Display, Formatter},
     sync::LazyLock,
@@ -123,44 +121,6 @@ impl GenerateUtils {
         let total_row_count = Self::calculate_logarithmic_row_count(scale_base, scale_factor, 1, 1);
         let rows_per_part = total_row_count / part_count as i64;
         rows_per_part * (part as i64 - 1)
-    }
-}
-
-/// Random time generator that produces hours and minutes
-#[derive(Debug, Clone)]
-pub struct RandomTimeOfDay {
-    rng: StdRng,
-}
-
-impl RandomTimeOfDay {
-    /// Creates a new RandomTimeOfDay generator with the given seed
-    pub fn new(seed: u64) -> Self {
-        RandomTimeOfDay {
-            rng: StdRng::seed_from_u64(seed),
-        }
-    }
-
-    /// Generates a random time of day as (hour, minute, second)
-    pub fn next_value(&mut self) -> (u8, u8, u8) {
-        let hour = self.rng.gen_range(0..24);
-        let minute = self.rng.gen_range(0..60);
-        let second = self.rng.gen_range(0..60);
-        (hour, minute, second)
-    }
-
-    /// Advances the generator by a given number of rows
-    pub fn advance_rows(&mut self, rows: i64) {
-        for _ in 0..rows {
-            self.next_value();
-        }
-    }
-
-    /// Mark this row as finished
-    ///
-    /// This is a no-op for this generator since it doesn't need row-specific state tracking
-    /// but is required to match the interface pattern used by other random generators
-    pub fn row_finished(&mut self) {
-        // No operation needed - StdRng doesn't require row-based state management
     }
 }
 

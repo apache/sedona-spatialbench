@@ -643,10 +643,73 @@ impl<'a> RandomText<'a> {
     }
 }
 
+/// Returns a pseudo-random number for one row of one column.
+///
+/// The value depends only on `stream`, which names the column, and on `row`.
+/// Each row can be computed on its own, so a generator can start at any row
+/// without replaying the rows before it, at any scale factor.
+#[inline]
+pub const fn row_hash(stream: u64, row: u64) -> u64 {
+    mix64(mix64(row) ^ stream)
+}
+
+/// Returns a pseudo-random integer in `lower_bound..=upper_bound` for one row
+/// of one column. See [`row_hash`].
+#[inline]
+pub const fn row_bounded(stream: u64, row: u64, lower_bound: i64, upper_bound: i64) -> i64 {
+    debug_assert!(lower_bound <= upper_bound);
+    let range = (upper_bound - lower_bound + 1) as u64;
+    // Multiplying by the range and keeping the high 64 bits maps the hash onto
+    // the range. Some values come up once more than others in 2^64 draws, far
+    // below anything a query can observe.
+    lower_bound + ((row_hash(stream, row) as u128 * range as u128) >> 64) as i64
+}
+
+/// The SplitMix64 output function, which turns consecutive inputs into
+/// unrelated outputs.
+#[inline]
+const fn mix64(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn row_bounded_is_uniform_and_in_range() {
+        let mut counts = [0u32; 10];
+        for row in 1..=1_000_000 {
+            let value = row_bounded(0x86aa_064a_2eab_cb6a, row, 1, 10);
+            counts[(value - 1) as usize] += 1;
+        }
+        // Each value is expected 100,000 times. The standard deviation is
+        // 300, so 1,500 is five of them.
+        for count in counts {
+            assert!(count.abs_diff(100_000) < 1_500, "{counts:?}");
+        }
+        assert_eq!(row_bounded(7, 1, 5, 5), 5);
+    }
+
+    #[test]
+    fn row_hash_streams_are_unrelated() {
+        // The same row in two streams, and the next row in the same stream,
+        // agree in about half of their bits.
+        let mut same_row = 0;
+        let mut next_row = 0;
+        for row in 1..=100_000u64 {
+            same_row += (row_hash(1, row) ^ row_hash(2, row)).count_ones();
+            next_row += (row_hash(1, row) ^ row_hash(1, row + 1)).count_ones();
+        }
+        for differing_bits in [same_row, next_row] {
+            let mean = differing_bits as f64 / 100_000.0;
+            assert!((mean - 32.0).abs() < 0.1, "{mean}");
+        }
+    }
     #[test]
     fn test_small_random_alpha_numeric() {
         RandomAlphaNumericTest {
