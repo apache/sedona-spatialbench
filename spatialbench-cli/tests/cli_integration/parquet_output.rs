@@ -113,6 +113,7 @@ fn test_write_parquet_row_group_size_default() {
 }
 
 #[test]
+#[ignore = "downloads zones from Hugging Face"]
 fn test_zone_write_parquet_row_group_size_default() {
     // Run the CLI command to generate parquet data with default settings
     let output_dir = tempdir().unwrap();
@@ -180,6 +181,7 @@ fn test_write_parquet_row_group_size_20mb() {
 }
 
 #[test]
+#[ignore = "downloads zones from Hugging Face"]
 fn test_zone_write_parquet_row_group_size_20mb() {
     // Run the CLI command to generate parquet data with larger row group size
     let output_dir = tempdir().unwrap();

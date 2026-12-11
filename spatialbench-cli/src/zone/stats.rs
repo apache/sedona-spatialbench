@@ -17,18 +17,6 @@
 
 use log::debug;
 
-const SUBTYPE_ROWS: &[(&str, i64)] = &[
-    ("microhood", 74797),
-    ("macrohood", 42619),
-    ("neighborhood", 298615),
-    ("county", 38679),
-    ("localadmin", 19007),
-    ("locality", 555834),
-    ("region", 3905),
-    ("dependency", 53),
-    ("country", 219),
-];
-
 pub struct ZoneTableStats {
     scale_factor: f64,
     size_gb: f64,
@@ -81,23 +69,6 @@ impl ZoneTableStats {
             v.push("country");
         }
         v
-    }
-
-    pub fn estimated_total_rows(&self) -> i64 {
-        let mut total = 0i64;
-        for subtype in self.subtypes() {
-            total += SUBTYPE_ROWS
-                .iter()
-                .find(|(name, _)| *name == subtype)
-                .map(|(_, rows)| *rows)
-                .unwrap_or(0);
-        }
-
-        if self.scale_factor < 1.0 {
-            (total as f64 * self.scale_factor).ceil() as i64
-        } else {
-            total
-        }
     }
 
     pub fn compute_rows_per_group(&self, target_bytes: i64, default_bytes: i64) -> usize {
@@ -160,19 +131,5 @@ mod tests {
         };
         let rows_per_group_huge = tiny_stats.compute_rows_per_group(1, 128 * 1024 * 1024);
         assert!(rows_per_group_huge <= 32767);
-    }
-
-    #[test]
-    fn test_estimated_rows_scaling_consistency() {
-        let base_stats = ZoneTableStats::new(1.0, Some(1));
-        let half_stats = ZoneTableStats::new(0.5, Some(1));
-        let quarter_stats = ZoneTableStats::new(0.25, Some(1));
-
-        let base_rows = base_stats.estimated_total_rows() as f64;
-        let half_rows = half_stats.estimated_total_rows() as f64;
-        let quarter_rows = quarter_stats.estimated_total_rows() as f64;
-
-        assert!((half_rows - (base_rows * 0.5)).abs() < 1.0);
-        assert!((quarter_rows - (base_rows * 0.25)).abs() < 1.0);
     }
 }

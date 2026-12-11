@@ -37,38 +37,25 @@ pub async fn generate_zone(
     match format {
         OutputFormat::Parquet => {
             let parts = parts.unwrap_or(1);
+            let args = ZoneDfArgs::new(
+                1.0f64.max(scale_factor),
+                output_dir,
+                Option::from(parts),
+                part,
+                max_file_size_mb,
+                parquet_row_group_bytes,
+                parquet_compression,
+            );
 
             if let Some(part_num) = part {
-                // Single part mode - use LIMIT/OFFSET
                 info!("Generating part {} of {} for zone table", part_num, parts);
-                let args = ZoneDfArgs::new(
-                    1.0f64.max(scale_factor),
-                    output_dir,
-                    Option::from(parts),
-                    Option::from(part_num),
-                    max_file_size_mb,
-                    parquet_row_group_bytes,
-                    parquet_compression,
-                );
-                super::generate_zone_parquet_single(args)
-                    .await
-                    .map_err(io::Error::other)
+                args.validate().map_err(io::Error::other)?;
             } else {
-                // Multi-part mode - collect once and partition in memory
                 info!("Generating all {} part(s) for zone table", parts);
-                let args = ZoneDfArgs::new(
-                    1.0f64.max(scale_factor),
-                    output_dir,
-                    Option::from(parts),
-                    None,
-                    max_file_size_mb,
-                    parquet_row_group_bytes,
-                    parquet_compression,
-                );
-                super::generate_zone_parquet_multi(args)
-                    .await
-                    .map_err(io::Error::other)
             }
+            super::generate_zone_parquet(args)
+                .await
+                .map_err(io::Error::other)
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
