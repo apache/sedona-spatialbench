@@ -23,7 +23,7 @@ use crate::distribution::Distribution;
 use crate::distribution::Distributions;
 use crate::random::RandomPhoneNumber;
 use crate::random::RowRandomInt;
-use crate::random::{PhoneNumberInstance, RandomBoundedLong, StringSequenceInstance};
+use crate::random::{row_bounded, PhoneNumberInstance, StringSequenceInstance};
 use crate::random::{RandomAlphaNumeric, RandomAlphaNumericInstance};
 use crate::random::{RandomBoundedInt, RandomString, RandomStringSequence, RandomText};
 use crate::spatial::overrides as spatial_overrides;
@@ -913,7 +913,14 @@ impl TripGenerator {
     const FARE_MAX_PER_MILE: i32 = 300; // $3.00 per mile
     const TIP_PERCENT_MIN: i32 = 0; // 0% tip
     const TIP_PERCENT_MAX: i32 = 30; // 30% tip
-    const TRIP_DURATION_MAX_PER_MILE: i32 = 3; // max 3 minutes per mile
+
+    // Streams of the columns drawn with [`row_bounded`], one per column.
+    const CUSTOMER_KEY_STREAM: u64 = 0x86aa_064a_2eab_cb6a;
+    const VEHICLE_KEY_STREAM: u64 = 0x7ceb_3add_169b_cf41;
+    const PICKUP_DATE_STREAM: u64 = 0xf390_ebb2_0b04_8aeb;
+    const PICKUP_TIME_STREAM: u64 = 0x809a_23f0_c17c_ff5e;
+    const FARE_PER_MILE_STREAM: u64 = 0xf72e_2082_6d2e_0d06;
+    const TIP_PERCENT_STREAM: u64 = 0x6d85_613f_ab51_b3a2;
 
     /// Creates a new TripGenerator with the given scale factor
     pub fn new(scale_factor: f64, part: i32, part_count: i32) -> TripGenerator {
@@ -998,16 +1005,11 @@ impl IntoIterator for TripGenerator {
 }
 
 /// Iterator that generates Trip rows
+///
+/// Every column is computed from the trip key alone, so the iterator can start
+/// at any row.
 #[derive(Debug)]
 pub struct TripGeneratorIterator {
-    customer_key_random: RandomBoundedLong,
-    driver_key_random: RandomBoundedLong,
-    vehicle_key_random: RandomBoundedLong,
-    pickup_date_random: RandomBoundedInt,
-    pickup_time_random: dates::RandomTimeOfDay,
-    fare_per_mile_random: RandomBoundedInt,
-    tip_percent_random: RandomBoundedInt,
-    trip_minutes_per_mile_random: RandomBoundedInt,
     distance_kde: crate::kde::DistanceKDE,
     spatial_gen: SpatialGenerator,
     continent_cdf: Vec<WeightedTarget>,
@@ -1016,9 +1018,9 @@ pub struct TripGeneratorIterator {
     start_index: i64,
     row_count: i64,
     max_customer_key: i64,
+    max_vehicle_key: i64,
 
     index: i64,
-    trip_number: i64,
 }
 
 impl TripGeneratorIterator {
@@ -1033,59 +1035,11 @@ impl TripGeneratorIterator {
         spatial_gen: SpatialGenerator,
         continent_cdf: Vec<WeightedTarget>,
     ) -> Self {
-        // Create all the randomizers
-        let max_customer_key = (CustomerGenerator::SCALE_BASE as f64 * scale_factor) as i64;
-        let max_driver_key = (DriverGenerator::SCALE_BASE as f64 * scale_factor) as i64;
-        let max_vehicle_key = (VehicleGenerator::SCALE_BASE as f64 * scale_factor) as i64;
-
-        let mut customer_key_random =
-            RandomBoundedLong::new(921591341, scale_factor >= 30000.0, 1, max_customer_key);
-        let mut driver_key_random =
-            RandomBoundedLong::new(572982913, scale_factor >= 30000.0, 1, max_driver_key);
-        let mut vehicle_key_random =
-            RandomBoundedLong::new(135497281, scale_factor >= 30000.0, 1, max_vehicle_key);
-
-        let mut pickup_date_random = RandomBoundedInt::new(
-            831649288,
-            dates::MIN_GENERATE_DATE,
-            dates::MIN_GENERATE_DATE + dates::TOTAL_DATE_RANGE - 1,
-        );
-        let mut pickup_time_random = dates::RandomTimeOfDay::new(123456789);
-
-        let mut fare_per_mile_random = RandomBoundedInt::new(
-            109837462,
-            TripGenerator::FARE_MIN_PER_MILE,
-            TripGenerator::FARE_MAX_PER_MILE,
-        );
-
-        let mut tip_percent_random = RandomBoundedInt::new(
-            483912756,
-            TripGenerator::TIP_PERCENT_MIN,
-            TripGenerator::TIP_PERCENT_MAX,
-        );
-
-        let mut trip_minutes_per_mile_random =
-            RandomBoundedInt::new(748219567, 1, TripGenerator::TRIP_DURATION_MAX_PER_MILE);
-
-        // Advance all generators to the starting position
-        customer_key_random.advance_rows(start_index);
-        driver_key_random.advance_rows(start_index);
-        vehicle_key_random.advance_rows(start_index);
-        pickup_date_random.advance_rows(start_index);
-        pickup_time_random.advance_rows(start_index);
-        fare_per_mile_random.advance_rows(start_index);
-        tip_percent_random.advance_rows(start_index);
-        trip_minutes_per_mile_random.advance_rows(start_index);
+        let max_customer_key =
+            ((CustomerGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
+        let max_vehicle_key = ((VehicleGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
 
         TripGeneratorIterator {
-            customer_key_random,
-            driver_key_random,
-            vehicle_key_random,
-            pickup_date_random,
-            pickup_time_random,
-            fare_per_mile_random,
-            tip_percent_random,
-            trip_minutes_per_mile_random,
             distance_kde,
             spatial_gen,
             continent_cdf,
@@ -1094,16 +1048,23 @@ impl TripGeneratorIterator {
             start_index,
             row_count,
             max_customer_key,
+            max_vehicle_key,
 
             index: 0,
-            trip_number: 0,
         }
     }
 
     /// Creates a trip with the given key
-    fn make_trip(&mut self, trip_key: i64) -> Trip {
+    fn make_trip(&self, trip_key: i64) -> Trip {
+        let row = trip_key as u64;
+
         // generate customer key, taking into account customer mortality rate
-        let mut customer_key = self.customer_key_random.next_value();
+        let mut customer_key = row_bounded(
+            TripGenerator::CUSTOMER_KEY_STREAM,
+            row,
+            1,
+            self.max_customer_key,
+        );
         let mut delta = 1;
         while customer_key % TripGenerator::CUSTOMER_MORTALITY as i64 == 0 {
             customer_key += delta;
@@ -1111,15 +1072,27 @@ impl TripGeneratorIterator {
             delta *= -1;
         }
 
-        let vehicle_key = self.vehicle_key_random.next_value();
-        let driver_key = DriverGeneratorIterator::select_driver(
-            vehicle_key,
-            self.trip_number,
-            self.scale_factor,
+        let vehicle_key = row_bounded(
+            TripGenerator::VEHICLE_KEY_STREAM,
+            row,
+            1,
+            self.max_vehicle_key,
         );
+        let driver_key = DriverGeneratorIterator::select_driver(vehicle_key, 0, self.scale_factor);
 
-        let pickup_date_value = self.pickup_date_random.next_value();
-        let pickup_time = self.pickup_time_random.next_value();
+        let pickup_date_value = row_bounded(
+            TripGenerator::PICKUP_DATE_STREAM,
+            row,
+            dates::MIN_GENERATE_DATE as i64,
+            (dates::MIN_GENERATE_DATE + dates::TOTAL_DATE_RANGE - 1) as i64,
+        ) as i32;
+        let pickup_second_of_day =
+            row_bounded(TripGenerator::PICKUP_TIME_STREAM, row, 0, 24 * 3600 - 1);
+        let pickup_time = (
+            (pickup_second_of_day / 3600) as u8,
+            (pickup_second_of_day / 60 % 60) as u8,
+            (pickup_second_of_day % 60) as u8,
+        );
         let pickup_date = TPCHDate::new_with_time(pickup_date_value, pickup_time);
 
         // Get distance from KDE model (in miles with decimal precision)
@@ -1159,11 +1132,21 @@ impl TripGeneratorIterator {
 
         let dropoffloc = Point::new(dropoff_x, dropoff_y);
 
-        let fare_per_mile = self.fare_per_mile_random.next_value() as f64;
+        let fare_per_mile = row_bounded(
+            TripGenerator::FARE_PER_MILE_STREAM,
+            row,
+            TripGenerator::FARE_MIN_PER_MILE as i64,
+            TripGenerator::FARE_MAX_PER_MILE as i64,
+        ) as f64;
         let fare_value = (distance_value * fare_per_mile) / 100.0;
         let fare = TPCHDecimal((fare_value * 100.0) as i64); // Use 100.0 (float) instead of 100 (int)
 
-        let tip_percent = self.tip_percent_random.next_value() as f64; // Convert to f64
+        let tip_percent = row_bounded(
+            TripGenerator::TIP_PERCENT_STREAM,
+            row,
+            TripGenerator::TIP_PERCENT_MIN as i64,
+            TripGenerator::TIP_PERCENT_MAX as i64,
+        ) as f64;
         let tip_value = (fare_value * tip_percent) / 100.0; // Use 100.0 instead of 100
         let tip = TPCHDecimal((tip_value * 100.0) as i64); // Use 100.0 instead of 100
 
@@ -1224,17 +1207,6 @@ impl Iterator for TripGeneratorIterator {
         }
 
         let trip = self.make_trip(self.start_index + self.index + 1);
-
-        // Mark all generators as finished with this row
-        self.customer_key_random.row_finished();
-        self.driver_key_random.row_finished();
-        self.vehicle_key_random.row_finished();
-        self.pickup_date_random.row_finished();
-        self.pickup_time_random.row_finished();
-        self.fare_per_mile_random.row_finished();
-        self.tip_percent_random.row_finished();
-        self.trip_minutes_per_mile_random.row_finished();
-
         self.index += 1;
 
         Some(trip)
@@ -1563,7 +1535,27 @@ mod tests {
         // Check first Trip
         let first = &trips[1];
         assert_eq!(first.t_tripkey, 2);
-        assert_eq!(first.to_string(), "2|172|1|1|1997-12-24 08:47:14|1997-12-24 09:28:57|0.03|0.00|0.04|0.01|POINT(94.423867952 29.887250009)|POINT(94.43760277 29.88940658)|");
+        assert_eq!(first.to_string(), "2|25|1|1|1992-07-13 22:14:06|1992-07-13 22:55:49|0.03|0.00|0.04|0.01|POINT(94.423867952 29.887250009)|POINT(94.43760277 29.88940658)|");
+    }
+
+    #[test]
+    fn test_trip_keys_do_not_repeat_at_large_scale_factors() {
+        // Data version 1 drew these columns from generators that repeat every
+        // 2^31 - 2 rows, so at SF358 and above trip 2^31 - 1 had the same
+        // customer, vehicle and pickup date as trip 1. With 6 trips per part,
+        // part 357,913,942 starts at trip 2^31 - 1.
+        let trip_at = |part| {
+            TripGenerator::new(1000.0, part, 1_000_000_000)
+                .iter()
+                .next()
+                .unwrap()
+        };
+        let first = trip_at(1);
+        let later = trip_at(357_913_942);
+        assert_eq!((first.t_tripkey, later.t_tripkey), (1, 2_147_483_647));
+        assert_ne!(first.t_custkey, later.t_custkey);
+        assert_ne!(first.t_vehiclekey, later.t_vehiclekey);
+        assert_ne!(first.t_pickuptime.to_ymd(), later.t_pickuptime.to_ymd());
     }
 
     #[test]
