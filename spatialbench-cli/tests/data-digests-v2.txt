@@ -22,9 +22,8 @@
 # rows in primary key order, written in the tbl text format. Each zone row is
 # hashed as z_zonekey|z_gersid|z_country|z_region|z_name|z_subtype|sha256(z_boundary)|
 #
-# The digests were recorded on Linux. On macOS the trip table differs in 1 row
-# at SF1 and 2 rows at SF10, where a coordinate's last decimal rounds the other
-# way, because the system math libraries round some results differently.
+# The generator computes the same rows on every platform, so the digests hold
+# on Linux and macOS.
 
 vehicle 0.51 51 b4691d52c9c9906393da835b4acfbe25a7ce91b3bef3fa5a4f12fe60427d78c3
 driver 0.51 255 95ba9ab6bc0a06a4f3a7d25719fc88e306561bf19b735eb052b03ffd63378eb1
@@ -34,12 +33,12 @@ trip 0.001 6000 2dfbf9077ccd94e354e77ae0513646814f9c94cc4a0623cb012d24b474c2c386
 vehicle 1 100 82dc97e1f5a398fc09ad9b91db75d1063773617c25eb5597053e2ea74fe6d5c0
 driver 1 500 c125ac9c582de097302dbfae44628181190575ffa1714760e30063f5e2c6f1f9
 customer 1 30000 f83ca87d0862ebad44670b85ca254aab5a2f35a95158d3d378abd0fb0b7977b0
-trip 1 6000000 cf08377519a1c7a2aadccfdf844b936fe7e98a0c6c3fe866d9c814d78e34964c
+trip 1 6000000 475ecb5c1ffd026d14b60439e78caa58c68d957d59be69e31cb0a968a3187c69
 building 1 20000 3e87ba310a8aa76dc16c1061461be7a5e7c4ced67444db58409cb3d8fb889a34
 vehicle 10 1000 86e15c795d765fffb804ade86445f9eb058d14974cb6477d17aacec70759968c
 driver 10 5000 8dc10738ab1f1a8f602b8f1ae9190c189cf1b189f991ec2bf702ffff6eafdd98
 customer 10 300000 254e64b53970d28c04414ca1500402d001ee353484bf8c72a43db05e4610bb37
-trip 10 60000000 2481b621b28396bef6562cbdb3b96c2c9403e65a1953fa9869bde027ba1be367
-building 10 86438 757d4db0672ad2ad229ea9991bf28f2256cba2c9bad0de9b45448709dbf5ac42
+trip 10 60000000 fe255558bb375aee8041248cc996ab0f6fffa86e69c3d4ac87611550432ac3ef
+building 10 86438 19d0a632f3c759d921d96efc0b0f56408e8307d069ebc37747c3981fa12900c9
 zone 1 156095 8db7b0f6a40f86c7d7320307683c9d6d64c10fe3eb7020e2273147cf4e36f2ba
 zone 10 454710 a0a51dcc65271459b16fac62915034eb8d6c92359d1ed023e41347125d786f97

@@ -36,10 +36,6 @@
 //! cargo test --release -p spatialbench-cli --test cli_integration -- --ignored digests::
 //! ```
 //!
-//! The digests were recorded on Linux. On macOS the SF1 and SF10 trip digests
-//! fail, because the system math library rounds a few coordinates the other
-//! way.
-//!
 //! The zone tests download zones from Hugging Face. If a change to the rows is
 //! intended, bump `DATA_VERSION`, record the new digests in a new file and
 //! regenerate the query answers. To see which rows changed, generate the table
