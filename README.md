@@ -169,7 +169,11 @@ hf download apache-sedona/spatialbench --repo-type dataset \
   --include "v0.1.0/sf1/**" --local-dir spatialbench-data
 ```
 
-The tables land under `spatialbench-data/v0.1.0/sf1/`. This is the same data the automated benchmark uses. Or generate it yourself with the CLI:
+The tables land under `spatialbench-data/v0.1.0/sf1/`. This is the same data the automated benchmark uses.
+
+The v0.1.0 data is data version 1 (`spatialbench::DATA_VERSION`). The CLI generates data version 2, which changes the trip table, so at SF1 Q1, Q3, Q4, Q5, Q6, Q7 and Q10 give different results on data from the CLI.
+
+Or generate it yourself with the CLI:
 
 #### Generate All Tables (Scale Factor 1)
 
