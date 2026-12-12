@@ -233,8 +233,8 @@ def q6(data_paths: dict[str, str]) -> pl.DataFrame:
     qdf = trip.select(["t_distance", "t_pickuptime", "t_dropofftime"]).with_columns(
         pl.Series("qx", qx),
         pl.Series("qy", qy),
-        # t_distance is decimal(15,5); average it as float so the result keeps full
-        # precision (a decimal mean stays at scale 5 and rounds off the answer).
+        # t_distance is a decimal; average it as float so the result keeps full
+        # precision (a decimal mean keeps the column's scale and rounds off the answer).
         t_distance=pl.col("t_distance").cast(pl.Float64),
         duration_seconds=(
             pl.col("t_dropofftime") - pl.col("t_pickuptime")
@@ -361,8 +361,8 @@ def q10(data_paths: dict[str, str]) -> pl.DataFrame:
     qdf = trip.with_columns(
         pl.Series("qx", qx),
         pl.Series("qy", qy),
-        # t_distance is decimal(15,5); average it as float so the result keeps full
-        # precision (a decimal mean stays at scale 5 and rounds off the answer).
+        # t_distance is a decimal; average it as float so the result keeps full
+        # precision (a decimal mean keeps the column's scale and rounds off the answer).
         t_distance=pl.col("t_distance").cast(pl.Float64),
         duration_seconds=(
             pl.col("t_dropofftime") - pl.col("t_pickuptime")
