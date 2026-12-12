@@ -18,9 +18,11 @@
 pub mod affine;
 mod antimeridian;
 pub mod continent;
+mod hilbert;
 pub mod random;
 
 pub use affine::*;
 pub use antimeridian::*;
 pub use continent::*;
+pub use hilbert::*;
 pub use random::*;
