@@ -137,6 +137,15 @@ struct Cli {
     /// Typical values range from 10MB to 100MB.
     #[arg(long, default_value_t = DEFAULT_PARQUET_ROW_GROUP_BYTES)]
     parquet_row_group_bytes: i64,
+
+    /// Write GeoParquet 2.0 files
+    ///
+    /// Geometry columns use the Parquet `GEOMETRY` logical type, with bounding
+    /// box and geometry type statistics, and each file carries GeoParquet `geo`
+    /// metadata. Without this flag, geometry columns are plain binary WKB,
+    /// which every Parquet reader can load.
+    #[arg(long, default_value_t = false)]
+    geoparquet: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -325,6 +334,9 @@ impl Cli {
                     "Warning: Parquet row group size option set but not generating Parquet files"
                 );
             }
+            if self.geoparquet {
+                eprintln!("Warning: --geoparquet option set but not generating Parquet files");
+            }
         }
 
         // Determine what files to generate
@@ -333,6 +345,7 @@ impl Cli {
             self.scale_factor,
             self.parquet_compression,
             self.parquet_row_group_bytes,
+            self.geoparquet,
             self.stdout,
             self.output_dir.clone(),
         );
@@ -383,6 +396,7 @@ impl Cli {
             self.mb_per_file,
             self.parquet_row_group_bytes,
             self.parquet_compression,
+            self.geoparquet,
         )
         .await
     }
