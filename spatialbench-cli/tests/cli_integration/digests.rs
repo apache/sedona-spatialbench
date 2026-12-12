@@ -111,6 +111,13 @@ fn zone_sf10_digest() {
 }
 
 #[test]
+#[ignore = "downloads zones from Hugging Face"]
+fn zone_sf1_sorted_digest() {
+    let (rows, sha) = zone_digest(&["--scale-factor", "1", "--sort", "hilbert"]);
+    assert_digests(&["zone"], "1", vec![format!("zone 1 {rows} {sha}")]);
+}
+
+#[test]
 #[ignore = "generates full tables; run in release mode"]
 fn sf1_parquet_is_repeatable() {
     assert_parquet_repeatable(&GENERATED_TABLES, "1");

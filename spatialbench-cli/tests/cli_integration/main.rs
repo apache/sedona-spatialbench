@@ -32,3 +32,4 @@ mod overwrite;
 mod parquet_output;
 mod parts;
 mod s3;
+mod sort;

@@ -233,7 +233,11 @@ where
 }
 
 /// Generates an output parquet file from the sources
-async fn write_parquet<I>(plan: OutputPlan, num_threads: usize, sources: I) -> Result<(), io::Error>
+pub async fn write_parquet<I>(
+    plan: OutputPlan,
+    num_threads: usize,
+    sources: I,
+) -> Result<(), io::Error>
 where
     I: Iterator<Item: RecordBatchIterator> + 'static,
 {

@@ -3630,6 +3630,7 @@ dependencies = [
  "num_cpus",
  "object_store",
  "parquet",
+ "parquet-geospatial",
  "predicates",
  "serde",
  "serde_json",
