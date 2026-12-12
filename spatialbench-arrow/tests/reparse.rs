@@ -19,7 +19,7 @@
 //! and comparing with the generated Arrow RecordBatches
 
 use arrow::array::RecordBatch;
-use arrow::datatypes::SchemaRef;
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use spatialbench::csv::{BuildingCsv, CustomerCsv, DriverCsv, TripCsv, VehicleCsv};
 use spatialbench::generators::{
     Building, BuildingGenerator, Customer, CustomerGenerator, Driver, DriverGenerator, Trip,
@@ -125,11 +125,18 @@ impl Test {
     {
         let schema = Arc::clone(arrow_iter.schema());
 
-        // Check for unsupported types for reparsing
-        let contains_binary = schema
-            .fields()
-            .iter()
-            .any(|f| matches!(f.data_type(), arrow::datatypes::DataType::Binary));
+        // The text formats write geometries as WKT, which the CSV reader cannot
+        // parse into WKB, so read them as strings and compare the other columns
+        let text_schema: SchemaRef = Arc::new(Schema::new(
+            schema
+                .fields()
+                .iter()
+                .map(|f| match f.data_type() {
+                    DataType::Binary => Field::new(f.name(), DataType::Utf8, f.is_nullable()),
+                    _ => f.as_ref().clone(),
+                })
+                .collect::<Vec<_>>(),
+        ));
 
         for arrow_batch in arrow_iter {
             let batch_size = arrow_batch.num_rows();
@@ -153,19 +160,23 @@ impl Test {
                 }
             }
 
-            // Skip reparsing for Binary-containing schemas
-            if contains_binary {
-                continue;
-            }
-
             let mut text_data = Vec::new();
             self.write_header::<R>(&mut text_data);
             row_iter.by_ref().take(batch_size).for_each(|item| {
                 self.write_row(item, &mut text_data);
             });
 
-            let reparsed_batch = self.parse(&text_data, &schema, batch_size);
-            assert_eq!(reparsed_batch, arrow_batch);
+            let reparsed_batch = self.parse(&text_data, &text_schema, batch_size);
+            for (i, field) in schema.fields().iter().enumerate() {
+                if field.data_type() != &DataType::Binary {
+                    assert_eq!(
+                        reparsed_batch.column(i),
+                        arrow_batch.column(i),
+                        "column {}",
+                        field.name()
+                    );
+                }
+            }
         }
     }
 
