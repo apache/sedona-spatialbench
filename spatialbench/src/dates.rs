@@ -111,6 +111,19 @@ impl GenerateUtils {
         let rows_per_part = total_row_count / part_count as i64;
         rows_per_part * (part as i64 - 1)
     }
+
+    /// Calculates start index for a specific part of the data with logarithmic
+    /// scaling (for buildings)
+    pub fn calculate_logarithmic_start_index(
+        scale_base: i32,
+        scale_factor: f64,
+        part: i32,
+        part_count: i32,
+    ) -> i64 {
+        let total_row_count = Self::calculate_logarithmic_row_count(scale_base, scale_factor, 1, 1);
+        let rows_per_part = total_row_count / part_count as i64;
+        rows_per_part * (part as i64 - 1)
+    }
 }
 
 /// Random time generator that produces hours and minutes
