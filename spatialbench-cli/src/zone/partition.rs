@@ -17,7 +17,6 @@
 
 use crate::zone::stats::ZoneTableStats;
 use arrow::array::RecordBatch;
-use datafusion::prelude::*;
 use log::{debug, info};
 
 pub struct PartitionStrategy {
@@ -61,14 +60,6 @@ impl PartitionStrategy {
         );
 
         parts
-    }
-
-    pub fn offset(&self) -> i64 {
-        self.offset
-    }
-
-    pub fn apply_to_dataframe(&self, df: DataFrame) -> datafusion::common::Result<DataFrame> {
-        df.limit(self.offset as usize, Some(self.limit as usize))
     }
 
     /// Apply partition to already-collected batches

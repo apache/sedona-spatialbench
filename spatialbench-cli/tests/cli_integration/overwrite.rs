@@ -35,6 +35,7 @@ fn test_spatialbench_cli_tbl_no_overwrite() {
 
 /// Test that when creating zone output, an existing file is not overwritten
 #[test]
+#[ignore = "downloads zones from Hugging Face"]
 fn test_zone_parquet_no_overwrite() {
     assert_existing_file_is_kept(
         "zone/zone.1.parquet",

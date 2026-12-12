@@ -62,3 +62,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: All data digests (spatialbench-cli, release)
         run: cargo test --release -p spatialbench-cli --test cli_integration -- --ignored 'digests::'
+      # Any zone run reads the whole SF1 zone table, so these zone writer tests
+      # run here instead of in rust.yml.
+      - name: Zone writer tests (spatialbench-cli, release)
+        run: cargo test --release -p spatialbench-cli --test cli_integration -- --ignored --exact overwrite::test_zone_parquet_no_overwrite parquet_output::test_zone_write_parquet_row_group_size_default parquet_output::test_zone_write_parquet_row_group_size_20mb
