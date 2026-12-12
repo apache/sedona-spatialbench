@@ -38,6 +38,8 @@ hf download apache-sedona/spatialbench --repo-type dataset --include "v0.1.0/sf1
 
 If you use the Hugging Face download, set `DATA_DIR = "spatialbench-data/v0.1.0/sf1"` in the data-loading cell below.
 
+The v0.1.0 data and the results below are data version 1. The CLI generates data version 2, which changes the trip table, so at SF1 Q1, Q3, Q4, Q5, Q6, Q7 and Q10 give different results on data from the CLI.
+
 
 ```python
 import sedona.db
