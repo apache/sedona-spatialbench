@@ -296,6 +296,10 @@ jobs:
       matrix:
         scale_factor: ${{ fromJson(needs.parse-scale-factors.outputs.matrix) }}
         query: [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12]
+        # Most GeoPandas SF10 queries use more memory than the runner has, and the
+        # runner shuts down, which fails the job. Skip SF10 for GeoPandas.
+        exclude:
+          - scale_factor: '10'
       fail-fast: false
       max-parallel: 2
     steps:
@@ -441,6 +445,11 @@ jobs:
       matrix:
         scale_factor: ${{ fromJson(needs.parse-scale-factors.outputs.matrix) }}
         query: [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12]
+        # About half of the Spatial Polars SF10 queries use more memory than the
+        # runner has, and the runner shuts down, which fails the job. Skip SF10 for
+        # Spatial Polars.
+        exclude:
+          - scale_factor: '10'
       fail-fast: false
       max-parallel: 2
     steps:
