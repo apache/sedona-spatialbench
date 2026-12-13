@@ -94,6 +94,8 @@ Columns are compared by position (engines name columns differently, e.g.
 - Integer keys, strings, and timestamps: exact match.
 - Floats (distances, areas, IoU, seconds): relative + absolute tolerance
   (`rtol=1e-6`, `atol=1e-9`) to absorb cross-engine floating-point differences.
+  IoU uses `atol=1e-5`, because it is a ratio of small lon/lat areas and engines
+  compute those areas with different rounding.
 - The final row may legitimately differ across engines when a float metric ties near
   the `LIMIT` boundary; a within-tolerance boundary difference is treated as a pass.
 
