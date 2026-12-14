@@ -46,7 +46,6 @@ use clap::{Parser, ValueEnum};
 use log::{debug, info, LevelFilter};
 use spatialbench::distribution::Distributions;
 use spatialbench::spatial::overrides::{set_overrides, SpatialOverrides};
-use spatialbench::text::TextPool;
 use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Stdout, Write};
@@ -351,14 +350,14 @@ impl Cli {
         }
         let output_plans = output_plan_generator.build();
 
-        // force the creation of the distributions and text pool to so it doesn't
-        // get charged to the first table
+        // force the creation of the distributions so they don't get charged to
+        // the first table. The text pool generates its text on first use, and
+        // only the vehicle table reads it.
         let start = Instant::now();
-        debug!("Creating distributions and text pool");
+        debug!("Creating distributions");
         Distributions::static_default();
-        TextPool::get_or_init_default();
         let elapsed = start.elapsed();
-        info!("Created static distributions and text pools in {elapsed:?}");
+        info!("Created static distributions in {elapsed:?}");
 
         // Run
         let runner = runner::PlanRunner::new(output_plans, self.num_threads);

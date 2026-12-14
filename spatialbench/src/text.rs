@@ -28,8 +28,12 @@ use std::sync::OnceLock;
 /// Pool of random text that follows SpatialBench grammar.
 #[derive(Debug, Clone)]
 pub struct TextPool {
-    /// Bytes making up the text pool, exact size.
-    text: Vec<u8>,
+    /// Size of the text in bytes.
+    size: i32,
+    /// Bytes making up the text pool, exact size. Only the default pool starts
+    /// empty: it generates its text with the default distributions on first
+    /// use, because most tables never read it.
+    text: OnceLock<Vec<u8>>,
 }
 
 /// The default global text pool is lazily initialized once and shared across
@@ -43,18 +47,24 @@ impl TextPool {
     const MAX_SENTENCE_LENGTH: i32 = 256;
 
     /// Returns the default text pool or initializes for the first time if
-    /// that's not already the case.
+    /// that's not already the case. Its text is generated on first use.
     pub fn get_or_init_default() -> &'static Self {
-        DEFAULT_TEXT_POOL.get_or_init(|| {
-            Self::new(
-                Self::DEFAULT_TEXT_POOL_SIZE,
-                Distributions::static_default(),
-            )
+        DEFAULT_TEXT_POOL.get_or_init(|| Self {
+            size: Self::DEFAULT_TEXT_POOL_SIZE,
+            text: OnceLock::new(),
         })
     }
 
     /// Returns a new text pool with a predefined size and set of distributions.
     pub fn new(size: i32, distributions: &Distributions) -> Self {
+        Self {
+            size,
+            text: OnceLock::from(Self::generate(size, distributions)),
+        }
+    }
+
+    /// Generates `size` bytes of text.
+    fn generate(size: i32, distributions: &Distributions) -> Vec<u8> {
         let mut rng = RowRandomInt::new(933588178, i32::MAX);
         let mut text_bytes = Vec::with_capacity(size as usize + Self::MAX_SENTENCE_LENGTH as usize);
 
@@ -62,23 +72,23 @@ impl TextPool {
             Self::generate_sentence(distributions, &mut text_bytes, &mut rng);
         }
         text_bytes.truncate(size as usize);
-
-        Self { text: text_bytes }
+        text_bytes
     }
 
     /// Returns the text pool size.
     pub fn size(&self) -> i32 {
-        // Cast is fine since we truncated the bytes to `size` in `new`, which
-        // is an i32.
-        self.text.len() as i32
+        self.size
     }
 
     /// Returns a chunk of text from the pool
     ///
     /// Returns the text from the pool between the given begin and end indices.
     pub fn text(&self, begin: i32, end: i32) -> &str {
+        let text = self
+            .text
+            .get_or_init(|| Self::generate(self.size, Distributions::static_default()));
         // get slice of bytes (note this also does bounds checks)
-        let result: &[u8] = &self.text[begin as usize..end as usize];
+        let result: &[u8] = &text[begin as usize..end as usize];
         // Safety: text pool contains only ASCII
         unsafe { std::str::from_utf8_unchecked(result) }
     }
