@@ -27,11 +27,9 @@ Each section below shows 5,000 points that the SpatialBench generator drew in th
 
 ## Uniform
 
-The simplest case: every point is drawn independently from a uniform distribution in the unit square $[0,1]^2$.
+The simplest case: every point is drawn independently from a uniform distribution in the unit square [0, 1]².
 
-$$
-X \sim U(0,1), \quad Y \sim U(0,1)
-$$
+*X* ∼ *U*(0, 1),&emsp;*Y* ∼ *U*(0, 1)
 
 There are no parameters to adjust here. The result is an even, flat distribution — useful as a baseline, but one that rarely resembles any real-world spatial dataset. If your goal is to test systems without the confounding factor of skew, this is the place to start.
 
@@ -44,9 +42,7 @@ There are no parameters to adjust here. The result is an even, flat distribution
 
 The normal distribution introduces clustering. Both coordinates are drawn from a Gaussian with configurable mean and standard deviation:
 
-$$
-X, Y \sim \mathcal{N}(\mu, \sigma^2), \quad \text{clamped to } [0,1]
-$$
+*X*, *Y* ∼ *N*(μ, σ²), clamped to [0, 1]
 
 Here, `mu` determines where the hotspot sits in the square, while `sigma` sets the spread - a small `sigma` produces a sharp, dense cluster, while a larger sigma spreads points more thinly across space. This is appropriate if you want to mimic a single dense center of activity, like one city in an otherwise empty region. The tradeoff is that it’s too simplistic for modeling multiple hotspots or urban complexity.
 
@@ -57,7 +53,7 @@ Here, `mu` determines where the hotspot sits in the square, while `sigma` sets t
 
 ## Diagonal
 
-The diagonal distribution forces correlation between x and y. With probability percentage, a point is placed exactly on the line $y=x$. Otherwise, it is perturbed by Gaussian noise with width controlled by buffer. The result is a band of points hugging the diagonal.
+The diagonal distribution forces correlation between x and y. With probability percentage, a point is placed exactly on the line *y* = *x*. Otherwise, it is perturbed by Gaussian noise with width controlled by buffer. The result is a band of points hugging the diagonal.
 
 This pattern is not realistic geographically, but it is useful for experiments that need a known correlation structure — for example, seeing how indexing or filtering behaves when coordinates are not independent.
 

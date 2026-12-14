@@ -13,7 +13,6 @@ dev/release/rat_exclude_files.txt
 filtered_rat.txt
 rat.txt
 docs/requirements.txt
-docs/javascripts/katex.js
 docs/stylesheets/extra.css
 target/**
 ARCHITECTURE.md
