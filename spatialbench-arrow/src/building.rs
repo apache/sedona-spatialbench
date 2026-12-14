@@ -15,12 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::conversions::string_view_array_from_display_iter;
+use crate::conversions::{polygon_wkb_array_from_iter, string_view_array_from_display_iter};
 use crate::{RecordBatchIterator, DEFAULT_BATCH_SIZE};
-use arrow::array::{BinaryArray, Int64Array, RecordBatch};
+use arrow::array::{Int64Array, RecordBatch};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
-use geo::Geometry;
-use geozero::{CoordDimensions, ToWkb};
 use spatialbench::generators::{BuildingGenerator, BuildingGeneratorIterator};
 use std::sync::{Arc, LazyLock};
 
@@ -80,11 +78,7 @@ impl Iterator for BuildingArrow {
         let name = string_view_array_from_display_iter(rows.iter().map(|r| &r.b_name));
 
         // Convert geo::Polygon to WKB binary format
-        let wkb_array = BinaryArray::from_iter_values(rows.iter().map(|r| {
-            Geometry::Polygon(r.b_boundary.clone())
-                .to_wkb(CoordDimensions::xy())
-                .unwrap()
-        }));
+        let wkb_array = polygon_wkb_array_from_iter(rows.iter().map(|r| &r.b_boundary));
 
         let batch = RecordBatch::try_new(
             Arc::clone(self.schema()),

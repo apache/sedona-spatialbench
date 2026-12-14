@@ -17,7 +17,8 @@
 
 //! Routines to convert TPCH types to Arrow types
 
-use arrow::array::{StringViewArray, StringViewBuilder};
+use arrow::array::{BinaryArray, BinaryBuilder, StringViewArray, StringViewBuilder};
+use geo::{Point, Polygon};
 use spatialbench::dates::TPCHDate;
 use spatialbench::decimal::TPCHDecimal;
 use std::fmt::Write;
@@ -87,11 +88,117 @@ where
     builder.finish()
 }
 
+/// WKB byte order marker for little endian.
+const WKB_LITTLE_ENDIAN: u8 = 1;
+/// WKB geometry type of a 2D point.
+const WKB_POINT: u32 = 1;
+/// WKB geometry type of a 2D polygon.
+const WKB_POLYGON: u32 = 3;
+/// Length of the WKB of a 2D point: byte order, type, x and y.
+const POINT_WKB_LEN: usize = 1 + 4 + 8 + 8;
+
+/// Converts an iterator of points to an Arrow BinaryArray of WKB
+///
+/// Writes the same bytes as geozero's `to_wkb(CoordDimensions::xy())`, without
+/// allocating for each point.
+pub fn point_wkb_array_from_iter<'a, I>(points: I) -> BinaryArray
+where
+    I: Iterator<Item = &'a Point>,
+{
+    let size_hint = points.size_hint().0;
+    let mut builder = BinaryBuilder::with_capacity(size_hint, size_hint * POINT_WKB_LEN);
+    for point in points {
+        let mut wkb = [0u8; POINT_WKB_LEN];
+        wkb[0] = WKB_LITTLE_ENDIAN;
+        wkb[1..5].copy_from_slice(&WKB_POINT.to_le_bytes());
+        wkb[5..13].copy_from_slice(&point.x().to_le_bytes());
+        wkb[13..21].copy_from_slice(&point.y().to_le_bytes());
+        builder.append_value(wkb);
+    }
+    builder.finish()
+}
+
+/// Converts an iterator of polygons to an Arrow BinaryArray of WKB
+///
+/// Writes the same bytes as geozero's `to_wkb(CoordDimensions::xy())`: the
+/// exterior ring, then the interior rings.
+pub fn polygon_wkb_array_from_iter<'a, I>(polygons: I) -> BinaryArray
+where
+    I: Iterator<Item = &'a Polygon>,
+{
+    let mut buffer = Vec::new();
+    let size_hint = polygons.size_hint().0;
+    let mut builder = BinaryBuilder::with_capacity(size_hint, 0);
+    for polygon in polygons {
+        buffer.clear();
+        buffer.push(WKB_LITTLE_ENDIAN);
+        buffer.extend_from_slice(&WKB_POLYGON.to_le_bytes());
+        let ring_count = 1 + polygon.interiors().len() as u32;
+        buffer.extend_from_slice(&ring_count.to_le_bytes());
+        for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
+            buffer.extend_from_slice(&(ring.0.len() as u32).to_le_bytes());
+            for coord in &ring.0 {
+                buffer.extend_from_slice(&coord.x.to_le_bytes());
+                buffer.extend_from_slice(&coord.y.to_le_bytes());
+            }
+        }
+        builder.append_value(&buffer);
+    }
+    builder.finish()
+}
+
 // test to ensure that the conversion functions are correct
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arrow::array::Array;
+    use geo::{polygon, Geometry};
+    use geozero::{CoordDimensions, ToWkb};
     use spatialbench::dates::MIN_GENERATE_DATE;
+
+    #[test]
+    fn test_point_wkb_matches_geozero() {
+        let points = [
+            Point::new(-122.4194, 37.7749),
+            Point::new(0.0, -0.0),
+            Point::new(f64::MIN_POSITIVE, 180.0),
+        ];
+        let array = point_wkb_array_from_iter(points.iter());
+        assert_eq!(array.len(), points.len());
+        for (i, point) in points.iter().enumerate() {
+            let expected = Geometry::Point(*point)
+                .to_wkb(CoordDimensions::xy())
+                .unwrap();
+            assert_eq!(array.value(i), expected.as_slice());
+        }
+    }
+
+    #[test]
+    fn test_polygon_wkb_matches_geozero() {
+        let polygons = [
+            polygon![
+                (x: 0.0, y: 0.0),
+                (x: 1.5, y: 0.0),
+                (x: 1.5, y: -2.25),
+                (x: 0.0, y: 0.0),
+            ],
+            polygon!(
+                exterior: [(x: 0.0, y: 0.0), (x: 10.0, y: 0.0), (x: 10.0, y: 10.0), (x: 0.0, y: 10.0)],
+                interiors: [
+                    [(x: 1.0, y: 1.0), (x: 2.0, y: 1.0), (x: 2.0, y: 2.0)],
+                    [(x: 5.0, y: 5.0), (x: 6.0, y: 5.0), (x: 6.0, y: 6.0)],
+                ],
+            ),
+        ];
+        let array = polygon_wkb_array_from_iter(polygons.iter());
+        assert_eq!(array.len(), polygons.len());
+        for (i, polygon) in polygons.iter().enumerate() {
+            let expected = Geometry::Polygon(polygon.clone())
+                .to_wkb(CoordDimensions::xy())
+                .unwrap();
+            assert_eq!(array.value(i), expected.as_slice());
+        }
+    }
 
     #[test]
     fn test_to_arrow_decimal() {

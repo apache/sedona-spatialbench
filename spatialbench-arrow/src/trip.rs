@@ -15,12 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::conversions::{decimal128_array_from_iter, to_arrow_timestamp_millis};
+use crate::conversions::{
+    decimal128_array_from_iter, point_wkb_array_from_iter, to_arrow_timestamp_millis,
+};
 use crate::{RecordBatchIterator, DEFAULT_BATCH_SIZE};
-use arrow::array::{BinaryArray, Int64Array, RecordBatch, TimestampMillisecondArray};
+use arrow::array::{Int64Array, RecordBatch, TimestampMillisecondArray};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
-use geo::Geometry;
-use geozero::{CoordDimensions, ToWkb};
 use spatialbench::generators::{Trip, TripGenerator, TripGeneratorIterator};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -100,16 +100,8 @@ impl Iterator for TripArrow {
         let t_tip = decimal128_array_from_iter(rows.iter().map(|row| row.t_tip));
         let t_totalamount = decimal128_array_from_iter(rows.iter().map(|row| row.t_totalamount));
         let t_distance = decimal128_array_from_iter(rows.iter().map(|row| row.t_distance));
-        let t_pickuploc = BinaryArray::from_iter_values(rows.iter().map(|row| {
-            Geometry::Point(row.t_pickuploc)
-                .to_wkb(CoordDimensions::xy())
-                .expect("Failed to convert pickup location to WKB")
-        }));
-        let t_dropoffloc = BinaryArray::from_iter_values(rows.iter().map(|row| {
-            Geometry::Point(row.t_dropoffloc)
-                .to_wkb(CoordDimensions::xy())
-                .expect("Failed to convert dropoff location to WKB")
-        }));
+        let t_pickuploc = point_wkb_array_from_iter(rows.iter().map(|row| &row.t_pickuploc));
+        let t_dropoffloc = point_wkb_array_from_iter(rows.iter().map(|row| &row.t_dropoffloc));
 
         let batch = RecordBatch::try_new(
             Arc::clone(&self.schema),

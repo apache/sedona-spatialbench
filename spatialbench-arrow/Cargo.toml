@@ -32,8 +32,8 @@ categories = ["science::geo", "database", "data-structures"]
 arrow = { version = "58", default-features = false, features = ["prettyprint"] }
 spatialbench = { path = "../spatialbench", version = "0.3.0" }
 geo = { workspace = true }
-geozero = { workspace = true }
 
 [dev-dependencies]
 arrow-csv = "58"
 chrono = "0.4.39"
+geozero = { workspace = true }
