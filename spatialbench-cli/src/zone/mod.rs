@@ -36,36 +36,10 @@ use stats::ZoneTableStats;
 use transform::ZoneTransformer;
 use writer::ParquetWriter;
 
-/// Generate a single part using LIMIT/OFFSET on the dataframe
-pub async fn generate_zone_parquet_single(args: ZoneDfArgs) -> Result<()> {
-    args.validate()?;
-
-    let stats = ZoneTableStats::new(args.scale_factor, args.parts);
-    let datasource = ZoneDataSource::new().await?;
-    let ctx = datasource.create_context()?;
-
-    let df = datasource.load_zone_data(&ctx, args.scale_factor).await?;
-
-    let partition =
-        PartitionStrategy::calculate(stats.estimated_total_rows(), args.parts, args.part);
-
-    let df = partition.apply_to_dataframe(df)?;
-
-    let transformer = ZoneTransformer::new(partition.offset());
-    let df = transformer.transform(&ctx, df).await?;
-
-    // Get schema before collecting (which moves df)
-    let schema = Arc::new(transformer.arrow_schema(&df)?);
-    let batches = df.collect().await?;
-
-    let writer = ParquetWriter::new(&args, &stats, schema);
-    writer.write(&batches).await?;
-
-    Ok(())
-}
-
-/// Generate all parts by collecting once and partitioning in memory
-pub async fn generate_zone_parquet_multi(args: ZoneDfArgs) -> Result<()> {
+/// Generate one part, or all parts, by collecting the whole table once and
+/// partitioning it in memory, so a part has the same rows whether it is
+/// generated alone or with the other parts.
+pub async fn generate_zone_parquet(args: ZoneDfArgs) -> Result<()> {
     let stats = ZoneTableStats::new(args.scale_factor, args.parts);
     let datasource = ZoneDataSource::new().await?;
     let ctx = datasource.create_context()?;
@@ -89,8 +63,12 @@ pub async fn generate_zone_parquet_multi(args: ZoneDfArgs) -> Result<()> {
         parts = PartitionStrategy::calculate_parts_from_max_size(args.scale_factor, max_size);
     }
 
-    // Write each part
-    for part in 1..=parts {
+    // Write the requested part, or every part
+    let part_list = match args.part {
+        Some(part) => part..=part,
+        None => 1..=parts,
+    };
+    for part in part_list {
         let partition =
             PartitionStrategy::calculate(total_rows, Option::from(parts), Option::from(part));
         let partitioned_batches = partition.apply_to_batches(&batches)?;

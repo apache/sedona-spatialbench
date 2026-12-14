@@ -189,6 +189,12 @@ spatialbench-cli -s 1 --format=parquet --tables trip,building --output-dir sf1-p
 spatialbench-cli -s 10 --tables trip,building --parts 4
 ```
 
+#### Zone Table Parts
+
+For the zone table, prefer one `--parts N` run over separate `--part` runs. Each `--part` run reads and holds the whole zone table, so separate runs repeat that work.
+
+Zone tables built from separate `--part` runs with version 0.2.0 or earlier hold different rows from the full table, so generate them again. Write them to a new, empty directory, because the generator skips files that already exist. The benchmark runner also reads a `zone/` directory before it looks for `zone.parquet`, so leftover part files would still be used.
+
 #### Generate Multiple Parquet Files of Similar Size
 
 The generator cli itself supports generating multiple files via the `--parts` and `--part` flags. However, if you want

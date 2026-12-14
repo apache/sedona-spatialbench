@@ -63,14 +63,11 @@ const GENERATED_TABLES: [&str; 5] = ["vehicle", "driver", "customer", "trip", "b
 /// Zone columns that are hashed as text, in this order.
 const ZONE_TEXT_COLUMNS: [&str; 5] = ["z_gersid", "z_country", "z_region", "z_name", "z_subtype"];
 
-/// Row count and digest of `--scale-factor 1 --parts 100 --part 1` for zone.
-///
-/// A single zone part takes a different code path from a full run, and today it
-/// does not return the first hundredth of the full table. The digest is pinned
-/// so that a DataFusion upgrade that changes these rows fails the test.
+/// Row count and digest of `--scale-factor 1 --parts 100 --part 1` for zone,
+/// which are the first hundredth of the full SF1 table.
 const ZONE_SF1_PART_1_OF_100: (usize, &str) = (
     1561,
-    "dc595b6faed791281f729c9222f73acdf246bf71f30c88e51a39abe662818910",
+    "d5f54bb73bfcd1c227e96c6fc5301880b3954850da6b45adb2cdc9345b330e9a",
 );
 
 #[test]
@@ -94,6 +91,7 @@ fn sf10_digests() {
 }
 
 #[test]
+#[ignore = "downloads zones from Hugging Face"]
 fn zone_sf1_part_1_of_100_digest() {
     let actual = zone_digest(&["--scale-factor", "1", "--parts", "100", "--part", "1"]);
     let (rows, sha) = ZONE_SF1_PART_1_OF_100;
