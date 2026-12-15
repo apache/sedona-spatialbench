@@ -127,9 +127,9 @@ enum UploadMessage {
 ///
 /// On [`finish`](S3Writer::finish), any remaining buffered data is sent as the
 /// final part, the channel is closed, and we wait for the background task to
-/// call `complete()` on the multipart upload. If any part upload fails, the
-/// multipart upload is aborted to avoid orphaned uploads accruing S3 storage
-/// costs.
+/// call `complete()` on the multipart upload. If any part upload fails, or the
+/// writer is dropped without calling `finish`, the multipart upload is aborted
+/// to avoid incomplete files and orphaned uploads accruing S3 storage costs.
 ///
 /// For small files (< 5 MB total) a simple PUT is used instead of multipart.
 pub struct S3Writer {
@@ -347,8 +347,10 @@ async fn run_multipart_upload(
 ///
 /// Takes any pre-accumulated pending parts first, then the parts from the
 /// channel, and uploads up to [`MAX_PARTS_IN_FLIGHT`] of them at a time. On
-/// any upload error the other uploads are dropped and the multipart upload is
-/// aborted to avoid orphaned uploads accruing S3 storage costs.
+/// any upload error, or if the channel closes without
+/// [`UploadMessage::Finish`], the other uploads are dropped and the multipart
+/// upload is aborted. This avoids incomplete files, and orphaned uploads
+/// accruing S3 storage costs.
 async fn upload_parts(
     mut upload: Box<dyn MultipartUpload>,
     pending_parts: Vec<Bytes>,
@@ -356,15 +358,20 @@ async fn upload_parts(
 ) -> Result<(), io::Error> {
     let channel_parts = stream::poll_fn(|cx| {
         rx.poll_recv(cx).map(|msg| match msg {
-            Some(UploadMessage::Part(part_data)) => Some(part_data),
-            Some(UploadMessage::Finish) | None => None,
+            Some(UploadMessage::Part(part_data)) => Some(Ok(part_data)),
+            Some(UploadMessage::Finish) => None,
+            // Without `Finish`, the file is missing the data that was not
+            // written yet
+            None => Some(Err(io::Error::other(
+                "S3 writer was dropped before the file was finished",
+            ))),
         })
     });
 
     let mut part_count: usize = 0;
-    let uploaded = stream::iter(pending_parts)
+    let uploaded = stream::iter(pending_parts.into_iter().map(Ok))
         .chain(channel_parts)
-        .map(|part_data| {
+        .map_ok(|part_data| {
             // S3 orders the parts by the order of these calls, not by which
             // upload finishes first
             part_count += 1;
@@ -374,12 +381,12 @@ async fn upload_parts(
                 io::Error::other(format!("Failed to upload part {}: {}", part_number, e))
             })
         })
-        .buffer_unordered(MAX_PARTS_IN_FLIGHT)
+        .try_buffer_unordered(MAX_PARTS_IN_FLIGHT)
         .try_collect::<()>()
         .await;
 
     if let Err(e) = uploaded {
-        debug!("Part upload failed, aborting multipart upload");
+        debug!("Aborting multipart upload: {}", e);
         let _ = upload.abort().await;
         return Err(e);
     }
@@ -801,17 +808,22 @@ mod tests {
     }
 
     /// Run [`upload_parts`] on a [`FakeUpload`] with the first part pending
-    /// and the others sent through the channel.
+    /// and the others sent through the channel, then close the channel, with
+    /// or without [`UploadMessage::Finish`] first.
     async fn upload_fake_parts(
         state: &Arc<FakeUploadState>,
         num_parts: usize,
+        finish: bool,
     ) -> Result<(), io::Error> {
         let part = Bytes::from_static(b"part");
         let (tx, rx) = mpsc::channel(num_parts);
         for _ in 1..num_parts {
             tx.try_send(UploadMessage::Part(part.clone())).unwrap();
         }
-        tx.try_send(UploadMessage::Finish).unwrap();
+        if finish {
+            tx.try_send(UploadMessage::Finish).unwrap();
+        }
+        drop(tx);
 
         let upload = Box::new(FakeUpload(Arc::clone(state)));
         tokio::time::timeout(
@@ -825,7 +837,7 @@ mod tests {
     #[tokio::test]
     async fn upload_parts_fills_but_never_exceeds_the_limit() {
         let state = FakeUploadState::new(None);
-        upload_fake_parts(&state, 3 * MAX_PARTS_IN_FLIGHT)
+        upload_fake_parts(&state, 3 * MAX_PARTS_IN_FLIGHT, true)
             .await
             .unwrap();
 
@@ -846,12 +858,45 @@ mod tests {
     #[tokio::test]
     async fn upload_parts_aborts_when_a_part_fails() {
         let state = FakeUploadState::new(Some(3));
-        let err = upload_fake_parts(&state, 3 * MAX_PARTS_IN_FLIGHT)
+        let err = upload_fake_parts(&state, 3 * MAX_PARTS_IN_FLIGHT, true)
             .await
             .unwrap_err();
 
         assert!(err.to_string().contains("Failed to upload part 3"), "{err}");
         assert!(state.aborted.load(Ordering::SeqCst));
         assert!(!state.completed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn upload_parts_aborts_without_finish() {
+        // With one part, the writer is dropped before it sends any part
+        // through the channel
+        for num_parts in [MAX_PARTS_IN_FLIGHT, 1] {
+            let state = FakeUploadState::new(None);
+            let err = upload_fake_parts(&state, num_parts, false)
+                .await
+                .unwrap_err();
+
+            assert!(err.to_string().contains("dropped"), "{err}");
+            assert!(state.aborted.load(Ordering::SeqCst));
+            assert!(!state.completed.load(Ordering::SeqCst));
+        }
+    }
+
+    /// A writer is dropped without `finish()` when generating the file fails.
+    /// The data written so far must not show up as a complete file.
+    #[tokio::test]
+    async fn dropped_writer_leaves_no_file() {
+        let store = Arc::new(InMemory::new());
+        let mut writer = S3Writer::with_client(store.clone(), "output/dropped.parquet");
+
+        // One full part starts the multipart upload
+        writer.write_all(&vec![0xAB; PARQUET_BUFFER_SIZE]).unwrap();
+        let upload_result = writer.result_rx.take().unwrap();
+        drop(writer);
+
+        assert!(upload_result.await.unwrap().is_err());
+        let result = store.get(&ObjectPath::from("output/dropped.parquet")).await;
+        assert!(result.is_err());
     }
 }
