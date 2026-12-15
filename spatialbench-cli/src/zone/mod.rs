@@ -17,6 +17,7 @@
 
 //! Zone table generation module using DataFusion and remote Parquet files
 
+mod cache;
 mod config;
 mod datasource;
 mod partition;

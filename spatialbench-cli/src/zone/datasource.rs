@@ -22,10 +22,10 @@ use datafusion::{
     prelude::*,
 };
 use log::{debug, info};
-use object_store::http::HttpBuilder;
+use object_store::{http::HttpBuilder, path::Path as ObjectPath};
 use std::sync::Arc;
-use url::Url;
 
+use super::cache;
 use super::stats::ZoneTableStats;
 
 const OVERTURE_RELEASE_DATE: &str = "2025-08-20.1";
@@ -41,12 +41,6 @@ pub struct ZoneDataSource {
 impl ZoneDataSource {
     pub async fn new() -> Result<Self> {
         let rt = Arc::new(RuntimeEnvBuilder::new().build()?);
-
-        let hf_store = HttpBuilder::new().with_url(HUGGINGFACE_URL).build()?;
-        let hf_url = Url::parse(HUGGINGFACE_URL)?;
-        rt.register_object_store(&hf_url, Arc::new(hf_store));
-
-        debug!("Registered HTTPS object store for huggingface.co");
 
         Ok(Self { runtime: rt })
     }
@@ -69,14 +63,18 @@ impl ZoneDataSource {
         ctx: &SessionContext,
         scale_factor: f64,
     ) -> Result<DataFrame> {
-        let parquet_urls = self.generate_parquet_urls();
+        let hf_store = HttpBuilder::new().with_url(HUGGINGFACE_URL).build()?;
+        let cache_dir = cache::cache_dir();
+        let files = cache::cached_files(&hf_store, &self.parquet_paths(), &cache_dir).await?;
         info!(
-            "Reading {} Parquet parts from Hugging Face...",
-            parquet_urls.len()
+            "Reading {} Parquet parts cached in {}",
+            files.len(),
+            cache_dir.display()
         );
 
+        let files: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
         let df = ctx
-            .read_parquet(parquet_urls, ParquetReadOptions::default())
+            .read_parquet(files, ParquetReadOptions::default())
             .await?;
 
         let stats = ZoneTableStats::new(scale_factor, Some(1));
@@ -99,13 +97,14 @@ impl ZoneDataSource {
         Ok(df)
     }
 
-    fn generate_parquet_urls(&self) -> Vec<String> {
+    /// Paths of the source Parquet files under [`HUGGINGFACE_URL`].
+    fn parquet_paths(&self) -> Vec<ObjectPath> {
         (0..PARQUET_PART_COUNT)
             .map(|i| {
-                format!(
-                    "https://huggingface.co/datasets/apache-sedona/spatialbench/resolve/{}/omf-division-area-{}/part-{:05}-{}-c000.zstd.parquet",
+                ObjectPath::from(format!(
+                    "datasets/apache-sedona/spatialbench/resolve/{}/omf-division-area-{}/part-{:05}-{}-c000.zstd.parquet",
                     COMMIT_HASH, OVERTURE_RELEASE_DATE, i, PARQUET_UUID
-                )
+                ))
             })
             .collect()
     }
