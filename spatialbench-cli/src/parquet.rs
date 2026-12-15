@@ -19,7 +19,8 @@
 
 use crate::statistics::WriteStatistics;
 use arrow::datatypes::SchemaRef;
-use futures::StreamExt;
+use futures::future::{self, BoxFuture};
+use futures::{FutureExt, StreamExt};
 use log::debug;
 use parquet::arrow::arrow_writer::{compute_leaves, ArrowColumnChunk, ArrowRowGroupWriterFactory};
 use parquet::arrow::ArrowSchemaConverter;
@@ -45,18 +46,26 @@ pub trait AsyncFinalize: Write + Send + 'static {
     fn finalize(self) -> impl std::future::Future<Output = Result<usize, io::Error>> + Send;
 }
 
+/// The rest of the work on a file after its data is generated: writing what is
+/// not written yet and waiting for the upload. It needs almost no CPU time.
+pub type Completion = BoxFuture<'static, io::Result<()>>;
+
 /// Converts a set of RecordBatchIterators into a Parquet file
 ///
 /// Uses num_threads to generate the data in parallel
 ///
 /// Note the input is an iterator of [`RecordBatchIterator`]; The batches
 /// produced by each iterator is encoded as its own row group.
+///
+/// Returns when the last row group is encoded, so the caller can use the
+/// threads for something else. The file is complete only after the returned
+/// [`Completion`] is.
 pub async fn generate_parquet<W: AsyncFinalize, I>(
     writer: W,
     iter_iter: I,
     num_threads: usize,
     parquet_compression: Compression,
-) -> Result<(), io::Error>
+) -> Result<Completion, io::Error>
 where
     I: Iterator<Item: RecordBatchIterator> + 'static,
 {
@@ -68,7 +77,7 @@ where
 
     // get schema from the first iterator
     let Some(first_iter) = iter_iter.peek() else {
-        return Ok(()); // no data shrug
+        return Ok(future::ok(()).boxed()); // no data shrug
     };
     let schema = Arc::clone(first_iter.schema());
 
@@ -147,16 +156,19 @@ where
     // signal the writer task that we are done
     drop(tx);
 
-    // Wait for the blocking writer task to return the underlying writer
-    let (inner, mut statistics) = writer_task.await??;
+    Ok(async move {
+        // Wait for the blocking writer task to return the underlying writer
+        let (inner, mut statistics) = writer_task.await??;
 
-    // Finalize in the async context so S3 uploads can .await without
-    // competing for tokio runtime threads (prevents deadlock under
-    // concurrent plans).
-    let size = inner.finalize().await?;
-    statistics.increment_bytes(size);
+        // Finalize in the async context so S3 uploads can .await without
+        // competing for tokio runtime threads (prevents deadlock under
+        // concurrent plans).
+        let size = inner.finalize().await?;
+        statistics.increment_bytes(size);
 
-    Ok(())
+        Ok(())
+    }
+    .boxed())
 }
 
 /// Creates the data for a particular row group
@@ -198,4 +210,63 @@ where
         .into_iter()
         .map(|col_writer| col_writer.close().unwrap())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spatialbench::generators::BuildingGenerator;
+    use spatialbench_arrow::BuildingArrow;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A writer that cannot write anything until the sender is dropped, and
+    /// then reports its size.
+    struct BlockedWriter {
+        blocked: mpsc::Receiver<()>,
+        size: usize,
+        result: mpsc::Sender<usize>,
+    }
+
+    impl Write for BlockedWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let _ = self.blocked.recv();
+            self.size += buf.len();
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl AsyncFinalize for BlockedWriter {
+        async fn finalize(self) -> Result<usize, io::Error> {
+            self.result.send(self.size).unwrap();
+            Ok(self.size)
+        }
+    }
+
+    #[tokio::test]
+    async fn generate_parquet_returns_before_the_data_is_written() {
+        let (unblock, blocked) = mpsc::channel();
+        let (result, size) = mpsc::channel();
+        let writer = BlockedWriter {
+            blocked,
+            size: 0,
+            result,
+        };
+        let sources = (1..=2).map(|part| BuildingArrow::new(BuildingGenerator::new(0.01, part, 2)));
+
+        let generated = generate_parquet(writer, sources, 2, Compression::SNAPPY);
+        let completion = tokio::time::timeout(Duration::from_secs(60), generated)
+            .await
+            .expect("encoding should not wait for the writer")
+            .unwrap();
+        assert!(size.try_recv().is_err());
+
+        drop(unblock);
+        completion.await.unwrap();
+        assert!(size.try_recv().unwrap() > 0);
+    }
 }
