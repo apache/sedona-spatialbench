@@ -92,8 +92,9 @@ enum UploadMessage {
 /// Internally, a background tokio task is spawned that starts the multipart
 /// upload eagerly and uploads each part as it arrives through a channel.
 /// The [`Write`] implementation buffers data in 32 MB chunks and sends
-/// completed chunks to the background task via [`mpsc::Sender::blocking_send`]
-/// (safe because all callers run inside [`tokio::task::spawn_blocking`]).
+/// completed chunks to the background task via [`mpsc::Sender::blocking_send`].
+/// It can be called from async code and from [`tokio::task::spawn_blocking`],
+/// but only on a multi-threaded tokio runtime (see `send_part`).
 ///
 /// On [`finish`](S3Writer::finish), any remaining buffered data is sent as the
 /// final part, the channel is closed, and we wait for the background task to
@@ -192,13 +193,20 @@ impl S3Writer {
 
     /// Send a completed buffer chunk to the background upload task.
     ///
+    /// Waits while the channel is full. `blocking_send` alone panics when the
+    /// caller is async code, as the zone writer is, so the wait runs inside
+    /// [`block_in_place`](tokio::task::block_in_place). That hands the other
+    /// tasks of this thread to another one, and changes nothing for callers
+    /// inside [`spawn_blocking`](tokio::task::spawn_blocking).
+    ///
     /// If the channel is closed (because the background task failed), this
     /// attempts to retrieve the real error from `result_rx` so the caller
     /// sees the underlying S3 error rather than a generic "channel closed"
     /// message.
     fn send_part(&mut self, part: Bytes) -> io::Result<()> {
         if let Some(tx) = &self.upload_tx {
-            if tx.blocking_send(UploadMessage::Part(part)).is_err() {
+            let sent = tokio::task::block_in_place(|| tx.blocking_send(UploadMessage::Part(part)));
+            if sent.is_err() {
                 // The background task has terminated — try to retrieve the
                 // real error it reported before falling back to a generic msg.
                 if let Some(rx) = &mut self.result_rx {
@@ -587,7 +595,7 @@ mod tests {
     /// task path with several parts (like 6 × 32 MB for a ~185 MB file).
     ///
     /// Writes are done from `spawn_blocking` to match the real Parquet write
-    /// path — `blocking_send` requires a non-async context.
+    /// path.
     #[tokio::test]
     async fn write_many_parts_triggers_streaming_multipart() {
         let store = Arc::new(InMemory::new());
@@ -619,6 +627,34 @@ mod tests {
         let stored = result.bytes().await.unwrap();
         assert_eq!(stored.len(), total_mb * 1024 * 1024);
         assert!(stored.iter().all(|&b| b == 0xCD));
+    }
+
+    /// Write from async code to match the zone writer, which calls
+    /// `S3Writer::write()` without `spawn_blocking`. Needs several parts,
+    /// because the first one does not go through the channel.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn write_many_parts_from_async_code() {
+        let store = Arc::new(InMemory::new());
+        let mut writer = S3Writer::with_client(store.clone(), "output/async.parquet");
+
+        // Write 160 MB (5 × 32 MB parts), numbering the chunks to check the order
+        let chunk_size = 1024 * 1024; // 1 MB
+        for i in 0u8..160 {
+            writer.write_all(&vec![i; chunk_size]).unwrap();
+        }
+
+        let total = writer.finish().await.unwrap();
+        assert_eq!(total, 160 * chunk_size);
+
+        let result = store
+            .get(&ObjectPath::from("output/async.parquet"))
+            .await
+            .unwrap();
+        let stored = result.bytes().await.unwrap();
+        assert_eq!(stored.len(), 160 * chunk_size);
+        for (i, chunk) in stored.chunks(chunk_size).enumerate() {
+            assert!(chunk.iter().all(|&b| b == i as u8), "wrong bytes in MB {i}");
+        }
     }
 
     /// Write from inside `spawn_blocking` to match the real Parquet write
