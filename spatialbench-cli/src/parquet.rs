@@ -42,6 +42,9 @@ use tokio::sync::mpsc::{Receiver, Sender};
 ///
 /// For local files and stdout the implementation is trivially synchronous.
 pub trait AsyncFinalize: Write + Send + 'static {
+    /// Whether async tasks send the data while row groups are encoded.
+    const ASYNC_WRITES: bool = false;
+
     /// Finalize the writer and return the total bytes written.
     fn finalize(self) -> impl std::future::Future<Output = Result<usize, io::Error>> + Send;
 }
@@ -107,12 +110,16 @@ where
         .map(async |(row_group_index, iter)| {
             let row_group_factory = Arc::clone(&row_group_factory);
             let schema = Arc::clone(&schema);
-            // run on a separate thread
-            tokio::task::spawn(async move {
-                encode_row_group(row_group_factory, schema, row_group_index, iter)
-            })
-            .await
-            .expect("Inner task panicked")
+            let encode = move || encode_row_group(row_group_factory, schema, row_group_index, iter);
+            // run on a separate thread. Encoding takes seconds without an
+            // await, so if it ran on every async thread, the uploads would
+            // stop. Other output doesn't need the memory of extra threads.
+            let task = if W::ASYNC_WRITES {
+                tokio::task::spawn_blocking(encode)
+            } else {
+                tokio::task::spawn(async move { encode() })
+            };
+            task.await.expect("Inner task panicked")
         })
         .buffered(num_threads); // generate row groups in parallel
 
@@ -215,6 +222,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arrow::array::RecordBatch;
     use spatialbench::generators::BuildingGenerator;
     use spatialbench_arrow::BuildingArrow;
     use std::sync::mpsc;
@@ -241,6 +249,8 @@ mod tests {
     }
 
     impl AsyncFinalize for BlockedWriter {
+        const ASYNC_WRITES: bool = true;
+
         async fn finalize(self) -> Result<usize, io::Error> {
             self.result.send(self.size).unwrap();
             Ok(self.size)
@@ -268,5 +278,61 @@ mod tests {
         drop(unblock);
         completion.await.unwrap();
         assert!(size.try_recv().unwrap() > 0);
+    }
+
+    /// A source that waits for an async task before its first batch.
+    struct WaitingSource {
+        source: BuildingArrow,
+        started: Option<tokio::sync::oneshot::Sender<()>>,
+        answer: mpsc::Receiver<()>,
+    }
+
+    impl Iterator for WaitingSource {
+        type Item = RecordBatch;
+
+        fn next(&mut self) -> Option<RecordBatch> {
+            if let Some(started) = self.started.take() {
+                started.send(()).unwrap();
+                self.answer
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("async tasks should run while a row group is encoded");
+            }
+            self.source.next()
+        }
+    }
+
+    impl RecordBatchIterator for WaitingSource {
+        fn schema(&self) -> &SchemaRef {
+            self.source.schema()
+        }
+    }
+
+    // This test has a single async thread
+    #[tokio::test]
+    async fn uploads_continue_while_row_groups_are_encoded() {
+        let (_, blocked) = mpsc::channel();
+        let (result, _size) = mpsc::channel();
+        let writer = BlockedWriter {
+            blocked,
+            size: 0,
+            result,
+        };
+        let (started, encoding) = tokio::sync::oneshot::channel();
+        let (answer_sender, answer) = mpsc::channel();
+        tokio::spawn(async move {
+            encoding.await.unwrap();
+            answer_sender.send(()).unwrap();
+        });
+        let source = WaitingSource {
+            source: BuildingArrow::new(BuildingGenerator::new(1.0, 1, 1)),
+            started: Some(started),
+            answer,
+        };
+        let sources = std::iter::once(source);
+        generate_parquet(writer, sources, 1, Compression::SNAPPY)
+            .await
+            .unwrap()
+            .await
+            .unwrap();
     }
 }

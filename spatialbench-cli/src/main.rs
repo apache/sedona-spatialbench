@@ -402,6 +402,8 @@ impl AsyncFinalize for BufWriter<File> {
 }
 
 impl AsyncFinalize for s3_writer::S3Writer {
+    const ASYNC_WRITES: bool = true;
+
     async fn finalize(self) -> Result<usize, io::Error> {
         self.finish().await
     }
