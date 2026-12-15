@@ -15,17 +15,24 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use crate::random::row_unit;
 use crate::spatial::cache::{HierThomasCache, ThomasCache};
-use crate::spatial::geometry::emit_geom;
+use crate::spatial::geometry::{emit_geom, generate_point_geom};
 use crate::spatial::utils::{
-    build_cdf_from_weights, gauss_around, halton_2d, hash_to_unit_u64, pareto_draw, pick_from_cdf,
-    rand_normal, sample_normal_count, seeded_rng, spider_seed_for_index, u01_from_seed, unit_clamp,
+    box_muller, build_cdf_from_weights, gauss_around, halton_2d, hash_to_unit_u64, pareto_draw,
+    pick_from_cdf, rand_normal, sample_normal_count, seeded_rng, spider_seed_for_index,
+    u01_from_seed, unit_clamp,
 };
-use crate::spatial::{DistributionParams, SpatialConfig};
+use crate::spatial::{DistributionParams, GeomType, SpatialConfig};
 use geo::Geometry;
 use rand::rngs::StdRng;
 use rand::Rng;
 use std::sync::OnceLock;
+
+// Streams of the hashes that place a hierarchical Thomas point around its
+// sub-cluster center, combined with the configured seed.
+const POINT_RADIUS_STREAM: u64 = 0xb2fb_1831_e2e2_3cce;
+const POINT_ANGLE_STREAM: u64 = 0x174b_8342_e1b0_446e;
 
 pub fn generate_uniform(index: u64, config: &SpatialConfig, m: &[f64; 6]) -> Geometry {
     let seed = spider_seed_for_index(index, config.seed as u64);
@@ -242,6 +249,20 @@ pub fn generate_hierarchical_thomas(
         (config.seed as u64) ^ 0x0C17_35FB,
     ));
     let (sx, sy) = gauss_around(&mut rng_sub, (cx, cy), sigma_city);
+
+    // A point needs no other random numbers, so its offset from the
+    // sub-cluster center comes from two hashes of the index instead of a
+    // seeded generator.
+    if matches!(config.geom_type, GeomType::Point) {
+        let u1 = 1.0 - row_unit((config.seed as u64) ^ POINT_RADIUS_STREAM, index);
+        let u2 = row_unit((config.seed as u64) ^ POINT_ANGLE_STREAM, index);
+        let (dx, dy) = box_muller(u1, u2);
+        let center = (
+            unit_clamp(sx + sigma_sub * dx),
+            unit_clamp(sy + sigma_sub * dy),
+        );
+        return generate_point_geom(center, m);
+    }
 
     let mut rng_pt = seeded_rng(spider_seed_for_index(index, (config.seed as u64) ^ 0xF136D));
     let center = gauss_around(&mut rng_pt, (sx, sy), sigma_sub);

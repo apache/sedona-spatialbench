@@ -23,17 +23,15 @@ use crate::distribution::Distribution;
 use crate::distribution::Distributions;
 use crate::random::RandomPhoneNumber;
 use crate::random::RowRandomInt;
-use crate::random::{row_bounded, PhoneNumberInstance, StringSequenceInstance};
+use crate::random::{row_bounded, row_unit, PhoneNumberInstance, StringSequenceInstance};
 use crate::random::{RandomAlphaNumeric, RandomAlphaNumericInstance};
 use crate::random::{RandomBoundedInt, RandomString, RandomStringSequence, RandomText};
 use crate::spatial::overrides as spatial_overrides;
 use crate::spatial::utils::continent::{build_continent_cdf, WeightedTarget};
-use crate::spatial::utils::{hash_to_unit_u64, spider_seed_for_index, wrap_around_longitude};
+use crate::spatial::utils::{hash_to_unit_u64, wrap_around_longitude};
 use crate::spatial::{ContinentAffines, SpatialDefaults, SpatialGenerator};
 use crate::text::TextPool;
 use geo::Point;
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
 use std::convert::TryInto;
 use std::fmt;
 use std::fmt::Display;
@@ -915,7 +913,8 @@ impl TripGenerator {
     const TIP_PERCENT_MIN: i32 = 0; // 0% tip
     const TIP_PERCENT_MAX: i32 = 30; // 30% tip
 
-    // Streams of the columns drawn with [`row_bounded`], one per column.
+    // Streams of the values drawn with [`row_bounded`] and [`row_unit`], one
+    // per value.
     const CUSTOMER_KEY_STREAM: u64 = 0x86aa_064a_2eab_cb6a;
     const VEHICLE_KEY_STREAM: u64 = 0x7ceb_3add_169b_cf41;
     const DRIVER_NUMBER_STREAM: u64 = 0xaf44_bb5b_f10e_4d63;
@@ -923,6 +922,8 @@ impl TripGenerator {
     const PICKUP_TIME_STREAM: u64 = 0x809a_23f0_c17c_ff5e;
     const FARE_PER_MILE_STREAM: u64 = 0xf72e_2082_6d2e_0d06;
     const TIP_PERCENT_STREAM: u64 = 0x6d85_613f_ab51_b3a2;
+    const DISTANCE_STREAM: u64 = 0x6b3c_ef4e_c211_8f49;
+    const DROPOFF_ANGLE_STREAM: u64 = 0x293f_5f83_6066_32be;
 
     /// Creates a new TripGenerator with the given scale factor
     pub fn new(scale_factor: f64, part: i32, part_count: i32) -> TripGenerator {
@@ -1102,7 +1103,9 @@ impl TripGeneratorIterator {
         let pickup_date = TPCHDate::new_with_time(pickup_date_value, pickup_time);
 
         // Get distance from KDE model (in miles with decimal precision)
-        let mut distance_value = self.distance_kde.generate(trip_key as u64);
+        let mut distance_value = self
+            .distance_kde
+            .generate(row_unit(TripGenerator::DISTANCE_STREAM, row));
         // Hard code distance precision to 8 decimal places
         distance_value = (distance_value * 100_000_000.0).round() / 100_000_000.0;
         let distance = TPCHDecimal((distance_value * 100.0) as i64);
@@ -1123,9 +1126,7 @@ impl TripGeneratorIterator {
             .expect("Failed to convert to point");
 
         // Generate dropoff using angle and distance
-        let angle_seed = spider_seed_for_index(trip_key as u64, 1234);
-        let mut angle_rng = StdRng::seed_from_u64(angle_seed);
-        let angle: f64 = angle_rng.gen::<f64>() * std::f64::consts::TAU;
+        let angle = row_unit(TripGenerator::DROPOFF_ANGLE_STREAM, row) * std::f64::consts::TAU;
 
         let mut dropoff_x = pickuploc.x() + distance_value * libm::cos(angle);
         dropoff_x = wrap_around_longitude(dropoff_x);
@@ -1541,7 +1542,7 @@ mod tests {
         // Check first Trip
         let first = &trips[1];
         assert_eq!(first.t_tripkey, 2);
-        assert_eq!(first.to_string(), "2|25|2|1|1992-07-13 22:14:06|1992-07-13 22:55:49|0.03|0.00|0.04|0.01|POINT(94.423867952 29.887250009)|POINT(94.43760277 29.88940658)|");
+        assert_eq!(first.to_string(), "2|25|2|1|1992-07-13 22:14:06|1992-07-13 22:28:07|0.01|0.00|0.01|0.00|POINT(94.593960216 29.661185738)|POINT(94.58930986 29.66160763)|");
     }
 
     #[test]

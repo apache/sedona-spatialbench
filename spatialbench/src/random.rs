@@ -665,6 +665,13 @@ pub const fn row_bounded(stream: u64, row: u64, lower_bound: i64, upper_bound: i
     lower_bound + ((row_hash(stream, row) as u128 * range as u128) >> 64) as i64
 }
 
+/// Returns a pseudo-random number in `[0, 1)` with 53 random bits for one row
+/// of one column. See [`row_hash`].
+#[inline]
+pub const fn row_unit(stream: u64, row: u64) -> f64 {
+    (row_hash(stream, row) >> 11) as f64 / (1u64 << 53) as f64
+}
+
 /// The SplitMix64 output function, which turns consecutive inputs into
 /// unrelated outputs.
 #[inline]
@@ -693,6 +700,20 @@ mod test {
             assert!(count.abs_diff(100_000) < 1_500, "{counts:?}");
         }
         assert_eq!(row_bounded(7, 1, 5, 5), 5);
+    }
+
+    #[test]
+    fn row_unit_is_uniform_and_in_range() {
+        let mut counts = [0u32; 10];
+        for row in 1..=1_000_000 {
+            let value = row_unit(0x6b3c_ef4e_c211_8f49, row);
+            assert!((0.0..1.0).contains(&value), "{value}");
+            counts[(value * 10.0) as usize] += 1;
+        }
+        // Same bounds as row_bounded_is_uniform_and_in_range.
+        for count in counts {
+            assert!(count.abs_diff(100_000) < 1_500, "{counts:?}");
+        }
     }
 
     #[test]

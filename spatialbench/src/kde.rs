@@ -15,9 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
-
 #[derive(Debug, Clone)]
 pub struct DistanceKDE {
     bins: &'static [f64],
@@ -29,10 +26,9 @@ impl DistanceKDE {
         Self { bins, cdf }
     }
 
-    pub fn generate(&self, seed: u64) -> f64 {
-        let mut rng = StdRng::seed_from_u64(seed);
-        let u: f64 = rng.gen();
-
+    /// Returns the distance at quantile `u` of the distribution, for `u` in
+    /// `[0, 1)`.
+    pub fn generate(&self, u: f64) -> f64 {
         let mut low = 0;
         let mut high = self.cdf.len() - 1;
 

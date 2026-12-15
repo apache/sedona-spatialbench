@@ -59,6 +59,14 @@ pub fn u01_from_seed(seed: u64) -> f64 {
     ((z >> 11) as f64) / ((1u64 << 53) as f64)
 }
 
+/// Turns `u1` in `(0, 1]` and `u2` in `[0, 1)` into two independent standard
+/// normal values with the Box-Muller transform.
+pub fn box_muller(u1: f64, u2: f64) -> (f64, f64) {
+    let r = (-2.0 * libm::log(u1)).sqrt();
+    let (sin, cos) = libm::sincos(2.0 * PI * u2);
+    (r * cos, r * sin)
+}
+
 #[inline]
 pub fn gauss_around(rng: &mut StdRng, center: (f64, f64), sigma: f64) -> (f64, f64) {
     let (cx, cy) = center;
