@@ -36,6 +36,7 @@ pub async fn generate_zone(
     parquet_compression: ParquetCompression,
     sort: bool,
     geoparquet: Option<GeoType>,
+    num_threads: usize,
 ) -> io::Result<()> {
     match format {
         OutputFormat::Parquet if sort => {
@@ -62,7 +63,7 @@ pub async fn generate_zone(
                 geoparquet,
             );
             args.validate().map_err(io::Error::other)?;
-            super::generate_zone_parquet(args, true)
+            super::generate_zone_parquet(args, true, num_threads)
                 .await
                 .map_err(io::Error::other)
         }
@@ -85,7 +86,7 @@ pub async fn generate_zone(
             } else {
                 info!("Generating all {} part(s) for zone table", parts);
             }
-            super::generate_zone_parquet(args, false)
+            super::generate_zone_parquet(args, false, num_threads)
                 .await
                 .map_err(io::Error::other)
         }
