@@ -382,10 +382,6 @@ impl<'a> DriverGenerator<'a> {
     /// Base scale for Driver generation
     const SCALE_BASE: i32 = 500;
 
-    /// Number of drivers of each vehicle. The driver table is 5 times the
-    /// size of the vehicle table, so every driver belongs to one vehicle.
-    const DRIVERS_PER_VEHICLE: i32 = 5;
-
     // Constants for Driver generation
     const ACCOUNT_BALANCE_MIN: i32 = -99999;
     const ACCOUNT_BALANCE_MAX: i32 = 999999;
@@ -563,18 +559,27 @@ impl<'a> DriverGeneratorIterator<'a> {
         }
     }
 
-    /// Returns driver `driver_number` (from 0 to 4) of a vehicle.
+    /// Returns driver `driver_number` of a vehicle, from 0 to
+    /// [`Self::max_driver_number`].
     ///
-    /// The five drivers of every vehicle together cover the whole driver table
-    /// once.
-    pub fn select_driver(vehicle_key: i64, driver_number: i64, scale_factor: f64) -> i64 {
-        let driver_count = ((DriverGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
-        ((vehicle_key
-            + (driver_number
-                * ((driver_count / DriverGenerator::DRIVERS_PER_VEHICLE as i64)
-                    + ((vehicle_key - 1) / driver_count))))
-            % driver_count)
-            + 1
+    /// A vehicle has every `vehicle_count`-th driver, so the drivers of all
+    /// vehicles together cover the whole driver table once.
+    pub const fn select_driver(
+        vehicle_key: i64,
+        driver_number: i64,
+        vehicle_count: i64,
+        driver_count: i64,
+    ) -> i64 {
+        (vehicle_key + driver_number * vehicle_count) % driver_count + 1
+    }
+
+    /// Returns the number of a vehicle's last driver, counted from 0.
+    ///
+    /// The driver table is 5 times the size of the vehicle table, so most
+    /// vehicles have 5 drivers. Both row counts are rounded down, so at some
+    /// fractional scale factors a few vehicles have more or fewer.
+    pub const fn max_driver_number(vehicle_key: i64, vehicle_count: i64, driver_count: i64) -> i64 {
+        (driver_count - vehicle_key) / vehicle_count
     }
 }
 
@@ -1015,11 +1020,11 @@ pub struct TripGeneratorIterator {
     spatial_gen: SpatialGenerator,
     continent_cdf: Vec<WeightedTarget>,
 
-    scale_factor: f64,
     start_index: i64,
     row_count: i64,
     max_customer_key: i64,
     max_vehicle_key: i64,
+    max_driver_key: i64,
 
     index: i64,
 }
@@ -1038,17 +1043,18 @@ impl TripGeneratorIterator {
         let max_customer_key =
             ((CustomerGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
         let max_vehicle_key = ((VehicleGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
+        let max_driver_key = ((DriverGenerator::SCALE_BASE as f64 * scale_factor) as i64).max(1);
 
         TripGeneratorIterator {
             distance_kde,
             spatial_gen,
             continent_cdf,
 
-            scale_factor,
             start_index,
             row_count,
             max_customer_key,
             max_vehicle_key,
+            max_driver_key,
 
             index: 0,
         }
@@ -1082,10 +1088,18 @@ impl TripGeneratorIterator {
             TripGenerator::DRIVER_NUMBER_STREAM,
             row,
             0,
-            DriverGenerator::DRIVERS_PER_VEHICLE as i64 - 1,
+            DriverGeneratorIterator::max_driver_number(
+                vehicle_key,
+                self.max_vehicle_key,
+                self.max_driver_key,
+            ),
         );
-        let driver_key =
-            DriverGeneratorIterator::select_driver(vehicle_key, driver_number, self.scale_factor);
+        let driver_key = DriverGeneratorIterator::select_driver(
+            vehicle_key,
+            driver_number,
+            self.max_vehicle_key,
+            self.max_driver_key,
+        );
 
         let pickup_date_value = row_bounded(
             TripGenerator::PICKUP_DATE_STREAM,
@@ -1560,22 +1574,43 @@ mod tests {
 
     #[test]
     fn test_vehicle_drivers_cover_the_driver_table() {
-        let mut drivers: Vec<i64> = (1..=100)
-            .flat_map(|vehicle| {
-                (0..5).map(move |n| DriverGeneratorIterator::select_driver(vehicle, n, 1.0))
-            })
-            .collect();
-        drivers.sort();
-        assert_eq!(drivers, (1..=500).collect::<Vec<_>>());
+        // Scale factor, vehicles and drivers. Only SF 0.51 and SF 1 have exactly
+        // 5 drivers per vehicle.
+        for (scale_factor, vehicles, drivers) in [
+            (0.001, 1, 1),
+            (0.015, 1, 7),
+            (0.51, 51, 255),
+            (0.57, 56, 285),
+            (1.0, 100, 500),
+            (8.11, 811, 4054),
+        ] {
+            let trips = TripGenerator::new(scale_factor, 1, 1).iter();
+            assert_eq!(
+                (trips.max_vehicle_key, trips.max_driver_key),
+                (vehicles, drivers)
+            );
 
-        // At SF 0.01 there is 1 vehicle and 5 drivers, and trips use all 5.
-        let mut trip_drivers: Vec<i64> = TripGenerator::new(0.01, 1, 1)
+            let mut keys = Vec::new();
+            for vehicle in 1..=vehicles {
+                let last = DriverGeneratorIterator::max_driver_number(vehicle, vehicles, drivers);
+                for n in 0..=last {
+                    keys.push(DriverGeneratorIterator::select_driver(
+                        vehicle, n, vehicles, drivers,
+                    ));
+                }
+            }
+            keys.sort();
+            assert_eq!(keys, (1..=drivers).collect::<Vec<_>>());
+        }
+
+        // The trips of the only vehicle at SF 0.015 use all 7 drivers.
+        let mut trip_drivers: Vec<i64> = TripGenerator::new(0.015, 1, 100)
             .iter()
             .map(|trip| trip.t_driverkey)
             .collect();
         trip_drivers.sort();
         trip_drivers.dedup();
-        assert_eq!(trip_drivers, vec![1, 2, 3, 4, 5]);
+        assert_eq!(trip_drivers, (1..=7).collect::<Vec<_>>());
     }
 
     #[test]
