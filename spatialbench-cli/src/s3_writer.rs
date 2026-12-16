@@ -19,22 +19,33 @@
 //!
 //! Data is buffered in 32 MB chunks (matching [`PARQUET_BUFFER_SIZE`]). When a
 //! chunk is full it is sent through an [`mpsc`] channel to a background tokio
-//! task that uploads it immediately via `MultipartUpload::put_part`. This
-//! keeps peak memory usage roughly constant regardless of total file size.
+//! task that uploads it via [`MultipartUpload::put_part`], with at most
+//! [`MAX_PARTS_IN_FLIGHT`] parts of a file at a time. This keeps peak memory
+//! usage roughly constant regardless of total file size.
 //!
 //! [`mpsc`]: tokio::sync::mpsc
 
 use crate::plan::PARQUET_BUFFER_SIZE;
 use bytes::Bytes;
+use futures::{stream, StreamExt, TryFutureExt, TryStreamExt};
 use log::{debug, info};
-use object_store::aws::AmazonS3Builder;
+use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::path::Path as ObjectPath;
-use object_store::{ObjectStore, ObjectStoreExt};
+use object_store::{ClientConfigKey, MultipartUpload, ObjectStore, ObjectStoreExt, RetryConfig};
 use std::io::{self, Write};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use url::Url;
+
+/// The most parts of one file that are uploaded at the same time.
+///
+/// S3 takes a single part at well below the speed of the network, so one part
+/// at a time leaves the generator waiting for the upload. Each open file holds
+/// at most this many 32 MB parts plus two more: one in the channel and one
+/// being filled.
+const MAX_PARTS_IN_FLIGHT: usize = 8;
 
 /// Parse an S3 URI into its (bucket, path) components.
 ///
@@ -69,10 +80,28 @@ pub fn parse_s3_uri(uri: &str) -> Result<(String, String), io::Error> {
 /// Uses [`AmazonS3Builder::from_env`] which reads all standard AWS environment
 /// variables including `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 /// `AWS_DEFAULT_REGION`, `AWS_REGION`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT`, etc.
+///
+/// The parts in flight share one network connection, so on a slow one each
+/// part takes up to [`MAX_PARTS_IN_FLIGHT`] times as long as it would alone.
+/// The request timeout (30 seconds by default in [`object_store`]) and the
+/// time allowed for retries (3 minutes) are longer by the same factor, so
+/// parallel parts don't need a faster network. `AWS_TIMEOUT` still overrides
+/// the request timeout.
 pub fn build_s3_client(bucket: &str) -> Result<Arc<dyn ObjectStore>, io::Error> {
     debug!("Building S3 client for bucket: {}", bucket);
-    let client = AmazonS3Builder::from_env()
+    let mut builder = AmazonS3Builder::from_env()
         .with_bucket_name(bucket)
+        .with_retry(RetryConfig {
+            retry_timeout: Duration::from_secs(180 * MAX_PARTS_IN_FLIGHT as u64),
+            ..Default::default()
+        });
+    if std::env::var_os("AWS_TIMEOUT").is_none() {
+        builder = builder.with_config(
+            AmazonS3ConfigKey::Client(ClientConfigKey::Timeout),
+            format!("{} seconds", 30 * MAX_PARTS_IN_FLIGHT),
+        );
+    }
+    let client = builder
         .build()
         .map_err(|e| io::Error::other(format!("Failed to create S3 client: {}", e)))?;
     info!("S3 client created successfully for bucket: {}", bucket);
@@ -92,14 +121,15 @@ enum UploadMessage {
 /// Internally, a background tokio task is spawned that starts the multipart
 /// upload eagerly and uploads each part as it arrives through a channel.
 /// The [`Write`] implementation buffers data in 32 MB chunks and sends
-/// completed chunks to the background task via [`mpsc::Sender::blocking_send`]
-/// (safe because all callers run inside [`tokio::task::spawn_blocking`]).
+/// completed chunks to the background task via [`mpsc::Sender::blocking_send`].
+/// It can be called from async code and from [`tokio::task::spawn_blocking`],
+/// but only on a multi-threaded tokio runtime (see `send_part`).
 ///
 /// On [`finish`](S3Writer::finish), any remaining buffered data is sent as the
 /// final part, the channel is closed, and we wait for the background task to
-/// call `complete()` on the multipart upload. If any part upload fails, the
-/// multipart upload is aborted to avoid orphaned uploads accruing S3 storage
-/// costs.
+/// call `complete()` on the multipart upload. If any part upload fails, or the
+/// writer is dropped without calling `finish`, the multipart upload is aborted
+/// to avoid incomplete files and orphaned uploads accruing S3 storage costs.
 ///
 /// For small files (< 5 MB total) a simple PUT is used instead of multipart.
 pub struct S3Writer {
@@ -169,10 +199,10 @@ impl S3Writer {
         debug_assert!(!self.multipart_started, "multipart upload already started");
         self.multipart_started = true;
 
-        // Channel capacity of 2: one part being uploaded, one buffered and ready.
-        // This keeps memory bounded while allowing overlap between buffering and
-        // uploading.
-        let (tx, rx) = mpsc::channel::<UploadMessage>(2);
+        // Channel capacity of 1: the upload task already holds the parts being
+        // uploaded, so this only keeps the next one ready. A full channel makes
+        // the writer wait, which keeps memory bounded.
+        let (tx, rx) = mpsc::channel::<UploadMessage>(1);
         let (result_tx, result_rx) = oneshot::channel();
 
         let client = Arc::clone(&self.client);
@@ -192,13 +222,20 @@ impl S3Writer {
 
     /// Send a completed buffer chunk to the background upload task.
     ///
+    /// Waits while the channel is full. `blocking_send` alone panics when the
+    /// caller is async code, as the zone writer is, so the wait runs inside
+    /// [`block_in_place`](tokio::task::block_in_place). That hands the other
+    /// tasks of this thread to another one, and changes nothing for callers
+    /// inside [`spawn_blocking`](tokio::task::spawn_blocking).
+    ///
     /// If the channel is closed (because the background task failed), this
     /// attempts to retrieve the real error from `result_rx` so the caller
     /// sees the underlying S3 error rather than a generic "channel closed"
     /// message.
     fn send_part(&mut self, part: Bytes) -> io::Result<()> {
         if let Some(tx) = &self.upload_tx {
-            if tx.blocking_send(UploadMessage::Part(part)).is_err() {
+            let sent = tokio::task::block_in_place(|| tx.blocking_send(UploadMessage::Part(part)));
+            if sent.is_err() {
                 // The background task has terminated — try to retrieve the
                 // real error it reported before falling back to a generic msg.
                 if let Some(rx) = &mut self.result_rx {
@@ -292,66 +329,70 @@ impl S3Writer {
 }
 
 /// Background task that runs the multipart upload.
-///
-/// Starts the upload, drains any pre-accumulated pending parts, then
-/// continuously receives new parts from the channel and uploads them. On
-/// any upload error the multipart upload is aborted to avoid orphaned
-/// uploads accruing S3 storage costs.
 async fn run_multipart_upload(
     client: Arc<dyn ObjectStore>,
     path: ObjectPath,
     pending_parts: Vec<Bytes>,
-    mut rx: mpsc::Receiver<UploadMessage>,
+    rx: mpsc::Receiver<UploadMessage>,
 ) -> Result<(), io::Error> {
     debug!("Starting multipart upload for {:?}", path);
-    let mut upload = client
+    let upload = client
         .put_multipart(&path)
         .await
         .map_err(|e| io::Error::other(format!("Failed to start multipart upload: {}", e)))?;
+    upload_parts(upload, pending_parts, rx).await
+}
 
-    let mut part_number: usize = 0;
+/// Upload every part and complete the multipart upload.
+///
+/// Takes any pre-accumulated pending parts first, then the parts from the
+/// channel, and uploads up to [`MAX_PARTS_IN_FLIGHT`] of them at a time. On
+/// any upload error, or if the channel closes without
+/// [`UploadMessage::Finish`], the other uploads are dropped and the multipart
+/// upload is aborted. This avoids incomplete files, and orphaned uploads
+/// accruing S3 storage costs.
+async fn upload_parts(
+    mut upload: Box<dyn MultipartUpload>,
+    pending_parts: Vec<Bytes>,
+    mut rx: mpsc::Receiver<UploadMessage>,
+) -> Result<(), io::Error> {
+    let channel_parts = stream::poll_fn(|cx| {
+        rx.poll_recv(cx).map(|msg| match msg {
+            Some(UploadMessage::Part(part_data)) => Some(Ok(part_data)),
+            Some(UploadMessage::Finish) => None,
+            // Without `Finish`, the file is missing the data that was not
+            // written yet
+            None => Some(Err(io::Error::other(
+                "S3 writer was dropped before the file was finished",
+            ))),
+        })
+    });
 
-    // Upload any parts that were accumulated before the task started
-    for part_data in pending_parts {
-        part_number += 1;
-        debug!(
-            "Uploading pending part {} ({} bytes)",
-            part_number,
-            part_data.len()
-        );
-        if let Err(e) = upload.put_part(part_data.into()).await {
-            debug!("Part upload failed, aborting multipart upload");
-            let _ = upload.abort().await;
-            return Err(io::Error::other(format!(
-                "Failed to upload part {}: {}",
-                part_number, e
-            )));
-        }
-    }
+    let mut part_count: usize = 0;
+    let uploaded = stream::iter(pending_parts.into_iter().map(Ok))
+        .chain(channel_parts)
+        .map_ok(|part_data| {
+            // S3 orders the parts by the order of these calls, not by which
+            // upload finishes first
+            part_count += 1;
+            let part_number = part_count;
+            debug!("Uploading part {} ({} bytes)", part_number, part_data.len());
+            upload.put_part(part_data.into()).map_err(move |e| {
+                io::Error::other(format!("Failed to upload part {}: {}", part_number, e))
+            })
+        })
+        .try_buffer_unordered(MAX_PARTS_IN_FLIGHT)
+        .try_collect::<()>()
+        .await;
 
-    // Receive and upload parts from the channel
-    while let Some(msg) = rx.recv().await {
-        match msg {
-            UploadMessage::Part(part_data) => {
-                part_number += 1;
-                debug!("Uploading part {} ({} bytes)", part_number, part_data.len());
-                if let Err(e) = upload.put_part(part_data.into()).await {
-                    debug!("Part upload failed, aborting multipart upload");
-                    let _ = upload.abort().await;
-                    return Err(io::Error::other(format!(
-                        "Failed to upload part {}: {}",
-                        part_number, e
-                    )));
-                }
-            }
-            UploadMessage::Finish => {
-                break;
-            }
-        }
+    if let Err(e) = uploaded {
+        debug!("Aborting multipart upload: {}", e);
+        let _ = upload.abort().await;
+        return Err(e);
     }
 
     // Complete the multipart upload
-    debug!("Completing multipart upload ({} parts)", part_number);
+    debug!("Completing multipart upload ({} parts)", part_count);
     if let Err(e) = upload.complete().await {
         debug!("Multipart complete failed, aborting");
         // complete() consumes the upload, so we can't abort here — the upload
@@ -364,7 +405,7 @@ async fn run_multipart_upload(
 
     debug!(
         "Multipart upload completed successfully ({} parts)",
-        part_number
+        part_count
     );
     Ok(())
 }
@@ -406,7 +447,11 @@ impl Write for S3Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::future::BoxFuture;
     use object_store::memory::InMemory;
+    use object_store::{PutPayload, PutResult, UploadPart};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tokio::sync::Barrier;
 
     // ---- parse_s3_uri tests ----
 
@@ -587,7 +632,7 @@ mod tests {
     /// task path with several parts (like 6 × 32 MB for a ~185 MB file).
     ///
     /// Writes are done from `spawn_blocking` to match the real Parquet write
-    /// path — `blocking_send` requires a non-async context.
+    /// path.
     #[tokio::test]
     async fn write_many_parts_triggers_streaming_multipart() {
         let store = Arc::new(InMemory::new());
@@ -621,6 +666,34 @@ mod tests {
         assert!(stored.iter().all(|&b| b == 0xCD));
     }
 
+    /// Write from async code to match the zone writer, which calls
+    /// `S3Writer::write()` without `spawn_blocking`. Needs several parts,
+    /// because the first one does not go through the channel.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn write_many_parts_from_async_code() {
+        let store = Arc::new(InMemory::new());
+        let mut writer = S3Writer::with_client(store.clone(), "output/async.parquet");
+
+        // Write 160 MB (5 × 32 MB parts), numbering the chunks to check the order
+        let chunk_size = 1024 * 1024; // 1 MB
+        for i in 0u8..160 {
+            writer.write_all(&vec![i; chunk_size]).unwrap();
+        }
+
+        let total = writer.finish().await.unwrap();
+        assert_eq!(total, 160 * chunk_size);
+
+        let result = store
+            .get(&ObjectPath::from("output/async.parquet"))
+            .await
+            .unwrap();
+        let stored = result.bytes().await.unwrap();
+        assert_eq!(stored.len(), 160 * chunk_size);
+        for (i, chunk) in stored.chunks(chunk_size).enumerate() {
+            assert!(chunk.iter().all(|&b| b == i as u8), "wrong bytes in MB {i}");
+        }
+    }
+
     /// Write from inside `spawn_blocking` to match the real Parquet write
     /// path, where `S3Writer::write()` is called from a blocking thread and
     /// `finish()` is awaited after the blocking task returns.
@@ -651,5 +724,179 @@ mod tests {
         let stored = result.bytes().await.unwrap();
         assert_eq!(stored.len(), 96 * 1024 * 1024);
         assert!(stored.iter().all(|&b| b == 0xEF));
+    }
+
+    // ---- upload_parts tests using a fake multipart upload ----
+
+    /// State of a [`FakeUpload`] that the test can still read after
+    /// [`upload_parts`] has taken the upload.
+    struct FakeUploadState {
+        /// Every part waits here until [`MAX_PARTS_IN_FLIGHT`] parts are waiting.
+        barrier: Barrier,
+        /// The part that fails, counted from 1.
+        failing_part: Option<usize>,
+        started: AtomicUsize,
+        in_flight: AtomicUsize,
+        max_in_flight: AtomicUsize,
+        completed: AtomicBool,
+        aborted: AtomicBool,
+    }
+
+    impl FakeUploadState {
+        fn new(failing_part: Option<usize>) -> Arc<Self> {
+            Arc::new(Self {
+                barrier: Barrier::new(MAX_PARTS_IN_FLIGHT),
+                failing_part,
+                started: AtomicUsize::new(0),
+                in_flight: AtomicUsize::new(0),
+                max_in_flight: AtomicUsize::new(0),
+                completed: AtomicBool::new(false),
+                aborted: AtomicBool::new(false),
+            })
+        }
+    }
+
+    struct FakeUpload(Arc<FakeUploadState>);
+
+    impl std::fmt::Debug for FakeUpload {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("FakeUpload")
+        }
+    }
+
+    impl MultipartUpload for FakeUpload {
+        fn put_part(&mut self, _data: PutPayload) -> UploadPart {
+            let state = Arc::clone(&self.0);
+            let part_number = state.started.fetch_add(1, Ordering::SeqCst) + 1;
+            let in_flight = state.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            state.max_in_flight.fetch_max(in_flight, Ordering::SeqCst);
+            Box::pin(async move {
+                if state.failing_part == Some(part_number) {
+                    return Err(object_store::Error::NotImplemented {
+                        operation: "put_part".to_string(),
+                        implementer: "FakeUpload".to_string(),
+                    });
+                }
+                state.barrier.wait().await;
+                state.in_flight.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            })
+        }
+
+        fn complete<'a, 'b>(&'a mut self) -> BoxFuture<'b, object_store::Result<PutResult>>
+        where
+            'a: 'b,
+            Self: 'b,
+        {
+            self.0.completed.store(true, Ordering::SeqCst);
+            Box::pin(async {
+                Ok(PutResult {
+                    e_tag: None,
+                    version: None,
+                })
+            })
+        }
+
+        fn abort<'a, 'b>(&'a mut self) -> BoxFuture<'b, object_store::Result<()>>
+        where
+            'a: 'b,
+            Self: 'b,
+        {
+            self.0.aborted.store(true, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// Run [`upload_parts`] on a [`FakeUpload`] with the first part pending
+    /// and the others sent through the channel, then close the channel, with
+    /// or without [`UploadMessage::Finish`] first.
+    async fn upload_fake_parts(
+        state: &Arc<FakeUploadState>,
+        num_parts: usize,
+        finish: bool,
+    ) -> Result<(), io::Error> {
+        let part = Bytes::from_static(b"part");
+        let (tx, rx) = mpsc::channel(num_parts);
+        for _ in 1..num_parts {
+            tx.try_send(UploadMessage::Part(part.clone())).unwrap();
+        }
+        if finish {
+            tx.try_send(UploadMessage::Finish).unwrap();
+        }
+        drop(tx);
+
+        let upload = Box::new(FakeUpload(Arc::clone(state)));
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            upload_parts(upload, vec![part], rx),
+        )
+        .await
+        .expect("fewer than MAX_PARTS_IN_FLIGHT parts were in flight")
+    }
+
+    #[tokio::test]
+    async fn upload_parts_fills_but_never_exceeds_the_limit() {
+        let state = FakeUploadState::new(None);
+        upload_fake_parts(&state, 3 * MAX_PARTS_IN_FLIGHT, true)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            state.started.load(Ordering::SeqCst),
+            3 * MAX_PARTS_IN_FLIGHT
+        );
+        assert_eq!(
+            state.max_in_flight.load(Ordering::SeqCst),
+            MAX_PARTS_IN_FLIGHT
+        );
+        assert!(state.completed.load(Ordering::SeqCst));
+        assert!(!state.aborted.load(Ordering::SeqCst));
+    }
+
+    /// The other parts in flight never finish here, so this also checks that
+    /// a failed part stops the upload without waiting for them.
+    #[tokio::test]
+    async fn upload_parts_aborts_when_a_part_fails() {
+        let state = FakeUploadState::new(Some(3));
+        let err = upload_fake_parts(&state, 3 * MAX_PARTS_IN_FLIGHT, true)
+            .await
+            .unwrap_err();
+
+        assert!(err.to_string().contains("Failed to upload part 3"), "{err}");
+        assert!(state.aborted.load(Ordering::SeqCst));
+        assert!(!state.completed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn upload_parts_aborts_without_finish() {
+        // With one part, the writer is dropped before it sends any part
+        // through the channel
+        for num_parts in [MAX_PARTS_IN_FLIGHT, 1] {
+            let state = FakeUploadState::new(None);
+            let err = upload_fake_parts(&state, num_parts, false)
+                .await
+                .unwrap_err();
+
+            assert!(err.to_string().contains("dropped"), "{err}");
+            assert!(state.aborted.load(Ordering::SeqCst));
+            assert!(!state.completed.load(Ordering::SeqCst));
+        }
+    }
+
+    /// A writer is dropped without `finish()` when generating the file fails.
+    /// The data written so far must not show up as a complete file.
+    #[tokio::test]
+    async fn dropped_writer_leaves_no_file() {
+        let store = Arc::new(InMemory::new());
+        let mut writer = S3Writer::with_client(store.clone(), "output/dropped.parquet");
+
+        // One full part starts the multipart upload
+        writer.write_all(&vec![0xAB; PARQUET_BUFFER_SIZE]).unwrap();
+        let upload_result = writer.result_rx.take().unwrap();
+        drop(writer);
+
+        assert!(upload_result.await.unwrap().is_err());
+        let result = store.get(&ObjectPath::from("output/dropped.parquet")).await;
+        assert!(result.is_err());
     }
 }
