@@ -1175,18 +1175,7 @@ impl TripGeneratorIterator {
         let dropoff_second = (total_seconds % 60) as u8;
         let day_delta = total_seconds / (24 * 3600);
         let dropoff_day = pickup_date_value + day_delta;
-
-        // Ensure the dropoff day doesn't exceed the maximum date value
-        let bounded_dropoff_day = std::cmp::min(
-            dropoff_day,
-            dates::MIN_GENERATE_DATE + dates::TOTAL_DATE_RANGE - 1,
-        );
-        let dropoff_date = TPCHDate::new(
-            bounded_dropoff_day,
-            dropoff_hour,
-            dropoff_minute,
-            dropoff_second,
-        );
+        let dropoff_date = TPCHDate::new(dropoff_day, dropoff_hour, dropoff_minute, dropoff_second);
 
         Trip {
             t_tripkey: trip_key,
@@ -1543,6 +1532,30 @@ mod tests {
         let first = &trips[1];
         assert_eq!(first.t_tripkey, 2);
         assert_eq!(first.to_string(), "2|25|2|1|1992-07-13 22:14:06|1992-07-13 22:28:07|0.01|0.00|0.01|0.00|POINT(94.593960216 29.661185738)|POINT(94.58930986 29.66160763)|");
+    }
+
+    #[test]
+    fn test_trips_can_end_after_the_last_pickup_date() {
+        for (key, pickup, dropoff) in [
+            (100_697, "1998-12-31 22:41:27", "1999-01-01 01:22:08"),
+            // The longest possible trip
+            (1_574_212, "1998-12-30 04:37:42", "1999-01-12 12:38:54"),
+        ] {
+            // With one trip per part, part n holds trip n.
+            let trip = TripGenerator::new(1.0, key, 6_000_000)
+                .iter()
+                .next()
+                .unwrap();
+            assert_eq!(trip.t_tripkey, key as i64);
+            assert_eq!(trip.t_pickuptime.to_string(), pickup);
+            assert_eq!(trip.t_dropofftime.to_string(), dropoff);
+
+            // A trip takes 1,800 seconds per hundredth of a degree, and
+            // t_distance is cut to hundredths.
+            let seconds = trip.t_dropofftime.to_unix_epoch_seconds()
+                - trip.t_pickuptime.to_unix_epoch_seconds();
+            assert_eq!(seconds / 1_800, trip.t_distance.into_inner());
+        }
     }
 
     #[test]
