@@ -28,9 +28,11 @@ pub struct ZoneDfArgs {
     pub output_file_size_mb: Option<f32>,
     pub parquet_row_group_bytes: i64,
     pub parquet_compression: ParquetCompression,
+    pub geoparquet: bool,
 }
 
 impl ZoneDfArgs {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         scale_factor: f64,
         output_dir: PathBuf,
@@ -39,6 +41,7 @@ impl ZoneDfArgs {
         output_file_size_mb: Option<f32>,
         parquet_row_group_bytes: i64,
         parquet_compression: ParquetCompression,
+        geoparquet: bool,
     ) -> Self {
         Self {
             scale_factor,
@@ -48,6 +51,7 @@ impl ZoneDfArgs {
             output_file_size_mb,
             parquet_row_group_bytes,
             parquet_compression,
+            geoparquet,
         }
     }
 
@@ -110,6 +114,7 @@ mod tests {
             None,
             128 * 1024 * 1024,
             ParquetCompression::ZSTD(Default::default()),
+            false,
         )
     }
 

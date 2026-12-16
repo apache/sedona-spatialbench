@@ -18,19 +18,150 @@
 //! Parquet output format
 
 use crate::statistics::WriteStatistics;
-use arrow::datatypes::SchemaRef;
+use arrow::array::{AsArray, RecordBatch};
+use arrow::datatypes::{DataType, Schema, SchemaRef};
 use futures::StreamExt;
 use log::debug;
 use parquet::arrow::arrow_writer::{compute_leaves, ArrowColumnChunk, ArrowRowGroupWriterFactory};
 use parquet::arrow::ArrowSchemaConverter;
 use parquet::basic::Compression;
+use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
+use serde_json::json;
 use spatialbench_arrow::RecordBatchIterator;
+use std::collections::BTreeSet;
 use std::io;
 use std::io::Write;
 use std::sync::Arc;
 use tokio::sync::mpsc::{Receiver, Sender};
+
+/// Columns that hold WKB geometries in longitude/latitude, across all tables,
+/// with their GeoParquet `geometry_types`. Zone geometries are Overture
+/// division areas, which are always polygons or multipolygons, but each zone
+/// file lists only the types it holds.
+const GEOMETRY_COLUMNS: [(&str, &[&str]); 4] = [
+    ("t_pickuploc", &["Point"]),
+    ("t_dropoffloc", &["Point"]),
+    ("b_boundary", &["Polygon"]),
+    ("z_boundary", &["Polygon", "MultiPolygon"]),
+];
+
+/// Returns the geometry types of column `name`, or `None` if it is not a
+/// geometry column.
+fn geometry_types(name: &str) -> Option<&'static [&'static str]> {
+    GEOMETRY_COLUMNS
+        .iter()
+        .find(|(column, _)| *column == name)
+        .map(|(_, types)| *types)
+}
+
+/// GeoParquet names of the two-dimensional WKB geometry types, in WKB type
+/// code order (Point is 1).
+const WKB_GEOMETRY_TYPES: [&str; 7] = [
+    "Point",
+    "LineString",
+    "Polygon",
+    "MultiPoint",
+    "MultiLineString",
+    "MultiPolygon",
+    "GeometryCollection",
+];
+
+/// Returns the GeoParquet names of the geometry types in WKB column `name` of
+/// `batches`, in WKB type code order.
+///
+/// Returns an empty list, which GeoParquet reads as unknown types, if a value
+/// is not two-dimensional WKB.
+fn wkb_geometry_types(batches: &[RecordBatch], name: &str) -> Vec<&'static str> {
+    let mut codes = BTreeSet::new();
+    for column in batches
+        .iter()
+        .filter_map(|batch| batch.column_by_name(name))
+    {
+        let values: Box<dyn Iterator<Item = Option<&[u8]>>> = match column.data_type() {
+            DataType::Binary => Box::new(column.as_binary::<i32>().iter()),
+            DataType::BinaryView => Box::new(column.as_binary_view().iter()),
+            _ => return vec![],
+        };
+        for wkb in values.flatten() {
+            let code = match wkb {
+                [0, a, b, c, d, ..] => u32::from_be_bytes([*a, *b, *c, *d]),
+                [1, a, b, c, d, ..] => u32::from_le_bytes([*a, *b, *c, *d]),
+                _ => return vec![],
+            };
+            if !(1..=7).contains(&code) {
+                return vec![];
+            }
+            codes.insert(code);
+        }
+    }
+    codes
+        .into_iter()
+        .map(|code| WKB_GEOMETRY_TYPES[code as usize - 1])
+        .collect()
+}
+
+/// Returns `schema` with the `geoarrow.wkb` extension type on its geometry
+/// columns.
+///
+/// The Parquet writer stores such columns with the Parquet `GEOMETRY` logical
+/// type and writes geospatial statistics (bounding box and geometry types).
+pub fn geoparquet_schema(schema: &Schema) -> Schema {
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .map(|field| {
+            if geometry_types(field.name()).is_none() {
+                return Arc::clone(field);
+            }
+            let mut metadata = field.metadata().clone();
+            metadata.insert("ARROW:extension:name".into(), "geoarrow.wkb".into());
+            // The CRS is left out on purpose: an omitted Parquet CRS means
+            // OGC:CRS84 (lon/lat). parquet 58 writes `{"crs":"OGC:CRS84"}` as
+            // the quoted string `"OGC:CRS84"`, and parquet 59 reads `{}` as
+            // `srid:0`, so check `test_write_geoparquet` on a parquet upgrade.
+            metadata.insert("ARROW:extension:metadata".into(), "{}".into());
+            Arc::new(field.as_ref().clone().with_metadata(metadata))
+        })
+        .collect();
+    Schema::new_with_metadata(fields, schema.metadata().clone())
+}
+
+/// Returns the GeoParquet 2.0 `geo` file metadata for the geometry columns of
+/// `schema`, or `None` if it has no geometry columns.
+///
+/// When `batches` holds every row of the file, each column lists the geometry
+/// types present in those rows. Otherwise it lists the types in
+/// [`GEOMETRY_COLUMNS`].
+///
+/// `bbox` is left out because the row-group geospatial statistics already
+/// carry it, and `crs` is left out because the default (OGC:CRS84) applies.
+pub fn geoparquet_metadata(schema: &Schema, batches: Option<&[RecordBatch]>) -> Option<KeyValue> {
+    let geometry_fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .filter_map(|field| Some((field.name(), geometry_types(field.name())?)))
+        .collect();
+    let (primary_column, _) = geometry_fields.first()?;
+    let columns: serde_json::Map<_, _> = geometry_fields
+        .iter()
+        .map(|(name, types)| {
+            let types = match batches {
+                Some(batches) => wkb_geometry_types(batches, name),
+                None => types.to_vec(),
+            };
+            let column = json!({ "encoding": "WKB", "geometry_types": types });
+            (name.to_string(), column)
+        })
+        .collect();
+    let metadata = json!({
+        "version": "2.0.0",
+        "primary_column": primary_column,
+        "columns": columns,
+    });
+    Some(KeyValue::new("geo".into(), metadata.to_string()))
+}
 
 /// Finalize a writer after all Parquet data has been written.
 ///
@@ -51,11 +182,16 @@ pub trait AsyncFinalize: Write + Send + 'static {
 ///
 /// Note the input is an iterator of [`RecordBatchIterator`]; The batches
 /// produced by each iterator is encoded as its own row group.
+///
+/// When `geoparquet` is true, the file is GeoParquet 2.0: geometry columns use
+/// the Parquet `GEOMETRY` logical type (see [`geoparquet_schema`]) and the file
+/// carries `geo` metadata (see [`geoparquet_metadata`]).
 pub async fn generate_parquet<W: AsyncFinalize, I>(
     writer: W,
     iter_iter: I,
     num_threads: usize,
     parquet_compression: Compression,
+    geoparquet: bool,
 ) -> Result<(), io::Error>
 where
     I: Iterator<Item: RecordBatchIterator> + 'static,
@@ -70,11 +206,17 @@ where
     let Some(first_iter) = iter_iter.peek() else {
         return Ok(()); // no data shrug
     };
-    let schema = Arc::clone(first_iter.schema());
+    let mut schema = Arc::clone(first_iter.schema());
+    let mut key_value_metadata = None;
+    if geoparquet {
+        key_value_metadata = geoparquet_metadata(&schema, None).map(|kv| vec![kv]);
+        schema = Arc::new(geoparquet_schema(&schema));
+    }
 
     // Compute the parquet schema
     let writer_properties = WriterProperties::builder()
         .set_compression(parquet_compression)
+        .set_key_value_metadata(key_value_metadata)
         .build();
     let writer_properties = Arc::new(writer_properties);
     let parquet_schema = Arc::new(
@@ -198,4 +340,34 @@ where
         .into_iter()
         .map(|col_writer| col_writer.close().unwrap())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::BinaryViewArray;
+    use arrow::datatypes::Field;
+
+    fn batch(wkbs: &[&[u8]]) -> RecordBatch {
+        let schema = Schema::new(vec![Field::new("z_boundary", DataType::BinaryView, true)]);
+        let column = BinaryViewArray::from_iter_values(wkbs.iter().copied());
+        RecordBatch::try_new(Arc::new(schema), vec![Arc::new(column)]).unwrap()
+    }
+
+    #[test]
+    fn test_wkb_geometry_types() {
+        // Little-endian MultiPolygon and Polygon, then a big-endian Point.
+        let batches = [
+            batch(&[&[1, 6, 0, 0, 0], &[1, 3, 0, 0, 0]]),
+            batch(&[&[0, 0, 0, 0, 1]]),
+        ];
+        assert_eq!(
+            wkb_geometry_types(&batches, "z_boundary"),
+            ["Point", "Polygon", "MultiPolygon"]
+        );
+
+        // A Point Z (ISO code 1001) is not two-dimensional, so the types are unknown.
+        let batches = [batch(&[&[1, 3, 0, 0, 0], &[1, 0xE9, 0x03, 0, 0]])];
+        assert!(wkb_geometry_types(&batches, "z_boundary").is_empty());
+    }
 }

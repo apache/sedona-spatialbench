@@ -15,11 +15,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use crate::parquet::{geoparquet_metadata, geoparquet_schema};
 use crate::s3_writer::S3Writer;
 use anyhow::Result;
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
 use log::{debug, info};
-use parquet::{arrow::ArrowWriter, file::properties::WriterProperties};
+use parquet::{
+    arrow::{arrow_writer::ArrowWriterOptions, ArrowWriter},
+    file::properties::WriterProperties,
+};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use super::config::ZoneDfArgs;
@@ -28,7 +32,7 @@ use super::stats::ZoneTableStats;
 pub struct ParquetWriter {
     output_path: PathBuf,
     schema: SchemaRef,
-    props: WriterProperties,
+    rows_per_group: usize,
     args: ZoneDfArgs,
 }
 
@@ -37,19 +41,42 @@ impl ParquetWriter {
         let rows_per_group =
             stats.compute_rows_per_group(args.parquet_row_group_bytes, 128 * 1024 * 1024);
 
-        let props = WriterProperties::builder()
-            .set_compression(args.parquet_compression)
-            .set_max_row_group_row_count(Some(rows_per_group))
-            .build();
+        let schema = if args.geoparquet {
+            Arc::new(geoparquet_schema(&schema))
+        } else {
+            schema
+        };
 
         debug!("Using row group size: {} rows", rows_per_group);
 
         Self {
             output_path: args.output_filename(),
             schema,
-            props,
+            rows_per_group,
             args: args.clone(),
         }
+    }
+
+    /// Returns the writer options for a file that holds `batches`.
+    ///
+    /// A GeoParquet file lists the geometry types present in `batches`. It also
+    /// leaves out the embedded Arrow schema, as the other tables' files do,
+    /// because that schema declares `z_boundary` as `geoarrow.wkb` over
+    /// `BinaryView`, which readers such as GDAL reject.
+    fn writer_options(&self, batches: &[RecordBatch]) -> ArrowWriterOptions {
+        let key_value_metadata = if self.args.geoparquet {
+            geoparquet_metadata(&self.schema, Some(batches)).map(|kv| vec![kv])
+        } else {
+            None
+        };
+        let props = WriterProperties::builder()
+            .set_compression(self.args.parquet_compression)
+            .set_max_row_group_row_count(Some(self.rows_per_group))
+            .set_key_value_metadata(key_value_metadata)
+            .build();
+        ArrowWriterOptions::new()
+            .with_properties(props)
+            .with_skip_arrow_metadata(self.args.geoparquet)
     }
 
     pub async fn write(&self, batches: &[RecordBatch]) -> Result<()> {
@@ -84,8 +111,11 @@ impl ParquetWriter {
         let temp_path = self.output_path.with_extension("inprogress");
         let t0 = Instant::now();
         let file = std::fs::File::create(&temp_path)?;
-        let mut writer =
-            ArrowWriter::try_new(file, Arc::clone(&self.schema), Some(self.props.clone()))?;
+        let mut writer = ArrowWriter::try_new_with_options(
+            file,
+            Arc::clone(&self.schema),
+            self.writer_options(batches),
+        )?;
 
         for batch in batches {
             writer.write(batch)?;
@@ -128,10 +158,10 @@ impl ParquetWriter {
 
         let t0 = Instant::now();
         let s3_writer = S3Writer::new(&uri)?;
-        let mut writer = ArrowWriter::try_new(
+        let mut writer = ArrowWriter::try_new_with_options(
             s3_writer,
             Arc::clone(&self.schema),
-            Some(self.props.clone()),
+            self.writer_options(batches),
         )?;
 
         for batch in batches {

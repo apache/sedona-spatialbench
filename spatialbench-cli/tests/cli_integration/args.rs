@@ -104,6 +104,7 @@ fn test_incompatible_options_warnings() {
         // pass in parquet options that are incompatible with csv
         .args(["--parquet-compression", "zstd(1)"])
         .args(["--parquet-row-group-bytes", "8192"])
+        .arg("--geoparquet")
         .assert()
         // still success, but should see warnings
         .success()
@@ -112,6 +113,9 @@ fn test_incompatible_options_warnings() {
         ))
         .stderr(predicates::str::contains(
             "Warning: Parquet row group size option set but not generating Parquet files",
+        ))
+        .stderr(predicates::str::contains(
+            "Warning: --geoparquet option set but not generating Parquet files",
         ));
 }
 

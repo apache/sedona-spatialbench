@@ -76,6 +76,9 @@ pub struct OutputPlan {
     output_format: OutputFormat,
     /// If the output is parquet, what compression level to use
     parquet_compression: Compression,
+    /// If the output is parquet, whether geometry columns use the Parquet
+    /// `GEOMETRY` logical type
+    geoparquet: bool,
     /// Where to output
     output_location: OutputLocation,
     /// Plan for generating the table
@@ -88,6 +91,7 @@ impl OutputPlan {
         scale_factor: f64,
         output_format: OutputFormat,
         parquet_compression: Compression,
+        geoparquet: bool,
         output_location: OutputLocation,
         generation_plan: GenerationPlan,
     ) -> Self {
@@ -96,6 +100,7 @@ impl OutputPlan {
             scale_factor,
             output_format,
             parquet_compression,
+            geoparquet,
             output_location,
             generation_plan,
         }
@@ -124,6 +129,11 @@ impl OutputPlan {
     /// Return the parquet compression level for this partition
     pub fn parquet_compression(&self) -> Compression {
         self.parquet_compression
+    }
+
+    /// Return whether geometry columns use the Parquet `GEOMETRY` logical type
+    pub fn geoparquet(&self) -> bool {
+        self.geoparquet
     }
 
     /// Return the number of chunks part(ition) count (the number of data chunks
@@ -157,6 +167,7 @@ pub struct OutputPlanGenerator {
     scale_factor: f64,
     parquet_compression: Compression,
     parquet_row_group_bytes: i64,
+    geoparquet: bool,
     stdout: bool,
     output_dir: PathBuf,
     /// The generated output plans
@@ -174,6 +185,7 @@ impl OutputPlanGenerator {
         scale_factor: f64,
         parquet_compression: Compression,
         parquet_row_group_bytes: i64,
+        geoparquet: bool,
         stdout: bool,
         output_dir: PathBuf,
     ) -> Self {
@@ -182,6 +194,7 @@ impl OutputPlanGenerator {
             scale_factor,
             parquet_compression,
             parquet_row_group_bytes,
+            geoparquet,
             stdout,
             output_dir,
             output_plans: Vec::new(),
@@ -273,6 +286,7 @@ impl OutputPlanGenerator {
             self.scale_factor,
             self.format,
             self.parquet_compression,
+            self.geoparquet,
             output_location,
             generation_plan,
         );
