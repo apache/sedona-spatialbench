@@ -19,6 +19,7 @@
 //! * [`OutputPlan`]: an output file that will be generated
 //! * [`OutputPlanGenerator`]: plans the output files to be generated
 
+use crate::parquet::GeoType;
 use crate::plan::{GenerationPlan, OutputSize};
 use crate::s3_writer::{build_s3_client, parse_s3_uri};
 use crate::sort::{SortedTable, DEFAULT_MB_PER_FILE};
@@ -77,9 +78,9 @@ pub struct OutputPlan {
     output_format: OutputFormat,
     /// If the output is parquet, what compression level to use
     parquet_compression: Compression,
-    /// If the output is parquet, whether geometry columns use the Parquet
-    /// `GEOMETRY` logical type
-    geoparquet: bool,
+    /// If the output is GeoParquet, the Parquet logical type of the geometry
+    /// columns
+    geoparquet: Option<GeoType>,
     /// Where to output
     output_location: OutputLocation,
     /// Plan for generating the table
@@ -92,7 +93,7 @@ impl OutputPlan {
         scale_factor: f64,
         output_format: OutputFormat,
         parquet_compression: Compression,
-        geoparquet: bool,
+        geoparquet: Option<GeoType>,
         output_location: OutputLocation,
         generation_plan: GenerationPlan,
     ) -> Self {
@@ -132,8 +133,9 @@ impl OutputPlan {
         self.parquet_compression
     }
 
-    /// Return whether geometry columns use the Parquet `GEOMETRY` logical type
-    pub fn geoparquet(&self) -> bool {
+    /// Return the Parquet logical type of the geometry columns, if the output is
+    /// GeoParquet
+    pub fn geoparquet(&self) -> Option<GeoType> {
         self.geoparquet
     }
 
@@ -168,7 +170,7 @@ pub struct OutputPlanGenerator {
     scale_factor: f64,
     parquet_compression: Compression,
     parquet_row_group_bytes: i64,
-    geoparquet: bool,
+    geoparquet: Option<GeoType>,
     stdout: bool,
     output_dir: PathBuf,
     /// The generated output plans
@@ -186,7 +188,7 @@ impl OutputPlanGenerator {
         scale_factor: f64,
         parquet_compression: Compression,
         parquet_row_group_bytes: i64,
-        geoparquet: bool,
+        geoparquet: Option<GeoType>,
         stdout: bool,
         output_dir: PathBuf,
     ) -> Self {
@@ -456,7 +458,7 @@ mod tests {
                 1.0,
                 Compression::SNAPPY,
                 DEFAULT_PARQUET_ROW_GROUP_BYTES,
-                false,
+                None,
                 stdout,
                 tempfile::tempdir().unwrap().path().to_path_buf(),
             );

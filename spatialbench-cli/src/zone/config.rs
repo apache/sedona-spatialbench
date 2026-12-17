@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use crate::parquet::GeoType;
 use anyhow::{anyhow, Result};
 use parquet::basic::Compression as ParquetCompression;
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ pub struct ZoneDfArgs {
     pub output_file_size_mb: Option<f32>,
     pub parquet_row_group_bytes: i64,
     pub parquet_compression: ParquetCompression,
-    pub geoparquet: bool,
+    pub geoparquet: Option<GeoType>,
 }
 
 impl ZoneDfArgs {
@@ -41,7 +42,7 @@ impl ZoneDfArgs {
         output_file_size_mb: Option<f32>,
         parquet_row_group_bytes: i64,
         parquet_compression: ParquetCompression,
-        geoparquet: bool,
+        geoparquet: Option<GeoType>,
     ) -> Self {
         Self {
             scale_factor,
@@ -114,7 +115,7 @@ mod tests {
             None,
             128 * 1024 * 1024,
             ParquetCompression::ZSTD(Default::default()),
-            false,
+            None,
         )
     }
 

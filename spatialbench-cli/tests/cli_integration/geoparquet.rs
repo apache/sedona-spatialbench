@@ -17,13 +17,14 @@
 
 //! Checks GeoParquet output from `--geoparquet`.
 
-use arrow::array::AsArray;
+use arrow::array::{ArrayRef, AsArray};
 use assert_cmd::Command;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-use parquet::basic::LogicalType;
+use parquet::basic::{EdgeInterpolationAlgorithm, LogicalType};
 use parquet::file::metadata::ParquetMetaDataReader;
 use serde_json::{json, Value};
 use std::fs::File;
+use std::path::Path;
 use tempfile::tempdir;
 
 /// `--geoparquet` writes GeoParquet 2.0: the geometry columns use the Parquet
@@ -31,10 +32,27 @@ use tempfile::tempdir;
 /// metadata without `bbox` or `crs`, and tables without geometry are unchanged.
 #[test]
 fn test_write_geoparquet() {
+    check_geoparquet("--geoparquet", LogicalType::Geometry { crs: None });
+}
+
+/// `--geoparquet=geography` writes the same values with the Parquet GEOGRAPHY
+/// logical type, and the `geo` metadata gives their edges and orientation.
+#[test]
+fn test_write_geoparquet_geography() {
+    let logical_type = LogicalType::Geography {
+        crs: None,
+        algorithm: Some(EdgeInterpolationAlgorithm::SPHERICAL),
+    };
+    check_geoparquet("--geoparquet=geography", logical_type);
+}
+
+fn check_geoparquet(flag: &str, expected_type: LogicalType) {
     let output_dir = tempdir().unwrap();
+    let is_geography = matches!(expected_type, LogicalType::Geography { .. });
 
     // (table, scale factor, [(geometry column, WKB geometry type code)],
-    // expected `geo` metadata). Building has no rows below SF 0.5.
+    // expected `geo` metadata of GEOMETRY columns). Building has no rows below
+    // SF 0.5.
     let expected = [
         (
             "trip",
@@ -63,19 +81,34 @@ fn test_write_geoparquet() {
         ),
         ("customer", "0.01", vec![], None),
     ];
-    for (table, scale_factor, geometry_columns, expected_geo) in expected {
-        Command::cargo_bin("spatialbench-cli")
-            .expect("Binary not found")
-            .args(["--tables", table])
-            .args(["--scale-factor", scale_factor])
-            .arg("--output-dir")
-            .arg(output_dir.path())
-            .arg("--geoparquet")
-            .assert()
-            .success();
+    for (table, scale_factor, geometry_columns, mut expected_geo) in expected {
+        if let (true, Some(geo)) = (is_geography, &mut expected_geo) {
+            for column in geo["columns"].as_object_mut().unwrap().values_mut() {
+                column["edges"] = json!("spherical");
+                column["orientation"] = json!("counterclockwise");
+            }
+        }
+        let [plain_dir, geo_dir] = ["plain", "geo"].map(|name| output_dir.path().join(name));
+        for (dir, flag) in [(&plain_dir, None), (&geo_dir, Some(flag))] {
+            Command::cargo_bin("spatialbench-cli")
+                .expect("Binary not found")
+                // The flag's value is optional, and must not take the next argument.
+                .args(flag)
+                .args(["--tables", table])
+                .args(["--scale-factor", scale_factor])
+                .arg("--output-dir")
+                .arg(dir)
+                .assert()
+                .success();
+        }
 
-        let file = File::open(output_dir.path().join(format!("{table}.parquet")))
-            .expect("Failed to open parquet file");
+        let [plain_file, geo_file] =
+            [plain_dir, geo_dir].map(|dir| dir.join(format!("{table}.parquet")));
+        assert!(
+            read_columns(&geo_file) == read_columns(&plain_file),
+            "{flag} changed the {table} rows"
+        );
+        let file = File::open(geo_file).expect("Failed to open parquet file");
         let mut metadata_reader = ParquetMetaDataReader::new();
         metadata_reader.try_parse(&file).unwrap();
         let metadata = metadata_reader.finish().unwrap();
@@ -96,18 +129,24 @@ fn test_write_geoparquet() {
                 .find(|(name, _)| *name == column.name())
             else {
                 assert!(
-                    !matches!(logical_type, Some(LogicalType::Geometry { .. })),
-                    "{table}.{} should not be GEOMETRY",
+                    !matches!(
+                        logical_type,
+                        Some(LogicalType::Geometry { .. } | LogicalType::Geography { .. })
+                    ),
+                    "{table}.{} should not be GEOMETRY or GEOGRAPHY",
                     column.name()
                 );
                 continue;
             };
             assert_eq!(
                 logical_type,
-                Some(&LogicalType::Geometry { crs: None }),
+                Some(&expected_type),
                 "{table}.{}",
                 column.name()
             );
+            if is_geography {
+                continue;
+            }
             for row_group in metadata.row_groups() {
                 let stats = row_group
                     .column(idx)
@@ -118,6 +157,15 @@ fn test_write_geoparquet() {
             }
         }
     }
+}
+
+/// Returns the columns of each batch of a Parquet file.
+fn read_columns(path: &Path) -> Vec<Vec<ArrayRef>> {
+    let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
+    let batches = reader.build().unwrap();
+    batches
+        .map(|batch| batch.unwrap().columns().to_vec())
+        .collect()
 }
 
 /// A GeoParquet zone file lists only the geometry types its rows hold, and it

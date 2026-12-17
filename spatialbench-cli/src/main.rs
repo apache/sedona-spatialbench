@@ -165,10 +165,17 @@ struct Cli {
     ///
     /// Geometry columns use the Parquet `GEOMETRY` logical type, with bounding
     /// box and geometry type statistics, and each file carries GeoParquet `geo`
-    /// metadata. Without this flag, geometry columns are plain binary WKB,
-    /// which every Parquet reader can load.
-    #[arg(long, default_value_t = false)]
-    geoparquet: bool,
+    /// metadata. With `--geoparquet=geography`, they use the `GEOGRAPHY` logical
+    /// type and hold the same values. Without this flag, geometry columns are
+    /// plain binary WKB, which every Parquet reader can load.
+    #[arg(
+        long,
+        value_name = "TYPE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "geometry"
+    )]
+    geoparquet: Option<GeoType>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -365,7 +372,7 @@ impl Cli {
                     "Warning: Parquet row group size option set but not generating Parquet files"
                 );
             }
-            if self.geoparquet {
+            if self.geoparquet.is_some() {
                 eprintln!("Warning: --geoparquet option set but not generating Parquet files");
             }
         }

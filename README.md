@@ -243,6 +243,9 @@ GeoParquet see geometry columns in longitude and latitude. Other readers should 
 spatialbench-cli -s 1 --tables trip,building,zone --geoparquet --output-dir sf1-geoparquet
 ```
 
+`--geoparquet=geography` writes the same rows with the Parquet `GEOGRAPHY` logical type, where edges are great circles on
+a sphere. Some engines read `GEOGRAPHY` columns as planar geometry, so check how your engine reads them.
+
 #### Generate Data Directly to S3
 
 You can generate data directly to Amazon S3 or S3-compatible storage by providing an S3 URI as the output directory:
