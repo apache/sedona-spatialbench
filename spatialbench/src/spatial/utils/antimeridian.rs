@@ -19,9 +19,9 @@ use geo::{Centroid, LineString, Polygon};
 
 /// Normalizes longitude values to the valid range [-180, 180] by wrapping around the antimeridian.
 ///
-/// This function is specifically designed for point geometries (e.g., trip pickup/dropoff locations)
-/// that may have longitude values slightly outside the standard range. Unlike polygon clamping,
-/// which handles geometries crossing the dateline, this function simply normalizes point coordinates.
+/// This function is designed for point geometries (e.g., trip pickup/dropoff locations) and for
+/// polygons that lie entirely outside the standard range. Unlike polygon clamping, which handles
+/// geometries crossing the dateline, this function simply normalizes a single longitude.
 ///
 /// # Examples
 /// - POINT(181, 20) becomes POINT(-179, 20) after wraparound
