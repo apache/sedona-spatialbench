@@ -30,6 +30,8 @@ class SpatialBenchBenchmark:
     To deal with these differences,  other engine-specific implementations of this benchmark subclass this class and
     override only the queries that need to be changed.
 
+    The queries are written for the default output, which stores geometry columns as WKB binary. geoparquet_queries()
+    rewrites them for --geoparquet output, which stores them as native geometry.
     """
 
     def queries(self) -> dict[str, str]:
@@ -56,6 +58,18 @@ class SpatialBenchBenchmark:
         sorted_queries = dict(sorted(queries.items(), key=lambda x: int(x[0][1:])))
 
         return sorted_queries
+
+    def geoparquet_queries(self) -> dict[str, str]:
+        """Returns the queries for --geoparquet output, where geometry columns need no decoding and have a CRS."""
+        queries = {}
+        for name, query in self.queries().items():
+            query = re.sub(r"ST_GeomFromWKB\(([\w.]+)\)", r"\1", query)
+            # Literals need the CRS of the columns they are compared with. DuckDB accepts literals without one, and its
+            # ST_GeomFromText takes no SRID.
+            if self.dialect() != "DuckDB":
+                query = re.sub(r"ST_GeomFromText\(('[^']*')\)", r"ST_GeomFromText(\1, 4326)", query)
+            queries[name] = query
+        return queries
 
     def dialect(self) -> str:
         """Return the dialect of the benchmark."""
@@ -426,9 +440,10 @@ def main():
         "PyCanopy": None,  # Special case, we will catch this below,
     }
 
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <dialect>")
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--geoparquet"]):
+        print(f"Usage: {sys.argv[0]} <dialect> [--geoparquet]")
         print(f"Available dialects: {', '.join(query_classes.keys())}")
+        print("--geoparquet prints the queries for data generated with spatialbench-cli --geoparquet")
         sys.exit(1)
 
     dialect_arg = sys.argv[1]
@@ -448,7 +463,8 @@ def main():
         print(f"Available dialects: {', '.join(query_classes.keys())}")
         sys.exit(1)
 
-    queries = query_classes[dialect_arg]().queries()
+    benchmark = query_classes[dialect_arg]()
+    queries = benchmark.geoparquet_queries() if "--geoparquet" in sys.argv else benchmark.queries()
 
     for query in queries.values():
         print(query)

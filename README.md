@@ -44,6 +44,12 @@ You can print the queries in your dialect of choice using the following command:
 ./spatialbench-queries/print_queries.py <dialect>
 ```
 
+The queries read the default output, which stores geometry columns as WKB. If you generated the data with
+`--geoparquet`, add the same flag to print queries that read native geometry columns:
+```bash
+./spatialbench-queries/print_queries.py <dialect> --geoparquet
+```
+
 ## Automated Benchmarks
 
 SpatialBench includes an automated benchmark framework that runs on GitHub Actions to verify that all queries are fully runnable across supported engines.

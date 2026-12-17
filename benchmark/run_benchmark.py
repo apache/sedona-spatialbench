@@ -465,7 +465,22 @@ class PyCanopyBenchmark(BaseBenchmark):
         return len(result), result
 
 
-def get_sql_queries(dialect: str) -> dict[str, str]:
+def is_geoparquet(data_paths: dict[str, str]) -> bool:
+    """Whether the geometry columns are native, as in --geoparquet output, rather than WKB binary.
+
+    Looks for the GeoParquet metadata in the Parquet footer of a trip file. Reads the raw bytes because
+    importing pyarrow here would break the SedonaDB workers (see "Result dumping" above).
+    """
+    path = Path(data_paths["trip"])
+    file = next(path.glob("*.parquet")) if path.is_dir() else path
+    with open(file, "rb") as f:
+        f.seek(-8, os.SEEK_END)
+        footer_size = int.from_bytes(f.read(4), "little")
+        f.seek(-8 - footer_size, os.SEEK_END)
+        return b'"primary_column"' in f.read(footer_size)
+
+
+def get_sql_queries(dialect: str, geoparquet: bool) -> dict[str, str]:
     """Get SQL queries for a specific dialect from print_queries.py."""
     from print_queries import DuckDBSpatialBenchBenchmark, SpatialBenchBenchmark
 
@@ -473,7 +488,8 @@ def get_sql_queries(dialect: str) -> dict[str, str]:
         "duckdb": DuckDBSpatialBenchBenchmark,
         "sedonadb": SpatialBenchBenchmark,
     }
-    return dialects[dialect]().queries()
+    benchmark = dialects[dialect]()
+    return benchmark.geoparquet_queries() if geoparquet else benchmark.queries()
 
 
 def run_query_isolated(
@@ -595,7 +611,7 @@ def run_benchmark(
         "duckdb": {
             "class": DuckDBBenchmark,
             "version_getter": lambda: __import__("duckdb").__version__,
-            "queries_getter": lambda: get_sql_queries("duckdb"),
+            "queries_getter": lambda: get_sql_queries("duckdb", is_geoparquet(data_paths)),
         },
         "geopandas": {
             "class": GeoPandasBenchmark,
@@ -605,7 +621,7 @@ def run_benchmark(
         "sedonadb": {
             "class": SedonaDBBenchmark,
             "version_getter": lambda: pkg_version("sedonadb"),
-            "queries_getter": lambda: get_sql_queries("sedonadb"),
+            "queries_getter": lambda: get_sql_queries("sedonadb", is_geoparquet(data_paths)),
         },
         "spatial_polars": {
             "class": SpatialPolarsBenchmark,
