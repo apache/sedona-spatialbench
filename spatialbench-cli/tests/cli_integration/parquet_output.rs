@@ -72,6 +72,41 @@ fn test_write_parquet_trips() {
     }
 }
 
+/// Building has no rows below SF 0.5. It still gets a valid file in every
+/// format, also when the row groups are small.
+#[test]
+fn test_write_empty_building() {
+    for (format, scale_factor, row_group_bytes) in [
+        ("parquet", "0.01", Some("10485760")),
+        ("parquet", "0.001", Some("4194304")),
+        ("csv", "0.01", None),
+        ("tbl", "0.01", None),
+    ] {
+        let output_dir = tempdir().unwrap();
+        let mut command = Command::cargo_bin("spatialbench-cli").expect("Binary not found");
+        command
+            .args(["--tables", "building", "--scale-factor", scale_factor])
+            .args(["--format", format])
+            .arg("--output-dir")
+            .arg(output_dir.path());
+        if let Some(bytes) = row_group_bytes {
+            command.args(["--parquet-row-group-bytes", bytes]);
+        }
+        command.assert().success();
+
+        let path = output_dir.path().join(format!("building.{format}"));
+        if format == "parquet" {
+            let reader =
+                ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap()).unwrap();
+            assert_eq!(reader.metadata().file_metadata().num_rows(), 0);
+        } else {
+            let header_lines = usize::from(format == "csv");
+            let content = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(content.lines().count(), header_lines, "{format}");
+        }
+    }
+}
+
 #[test]
 fn test_write_parquet_row_group_size_default() {
     // Run the CLI command to generate parquet data with default settings

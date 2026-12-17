@@ -30,6 +30,7 @@ on:
   pull_request:
     paths:
       - 'spatialbench/src/**'
+      - 'spatialbench-cli/src/sort.rs'
       - 'spatialbench-cli/src/zone/**'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'

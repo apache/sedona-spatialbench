@@ -26,7 +26,9 @@ mod writer;
 
 pub mod main;
 
+use crate::sort::sort_by_hilbert;
 use anyhow::Result;
+use arrow::compute::concat_batches;
 use std::sync::Arc;
 
 pub use config::ZoneDfArgs;
@@ -39,7 +41,9 @@ use writer::ParquetWriter;
 /// Generate one part, or all parts, by collecting the whole table once and
 /// partitioning it in memory, so a part has the same rows whether it is
 /// generated alone or with the other parts.
-pub async fn generate_zone_parquet(args: ZoneDfArgs) -> Result<()> {
+/// With `sort`, the zones are sorted by Hilbert key before they are cut
+/// into parts.
+pub async fn generate_zone_parquet(args: ZoneDfArgs, sort: bool) -> Result<()> {
     let stats = ZoneTableStats::new(args.scale_factor, args.parts);
     let datasource = ZoneDataSource::new().await?;
     let ctx = datasource.create_context()?;
@@ -52,7 +56,11 @@ pub async fn generate_zone_parquet(args: ZoneDfArgs) -> Result<()> {
 
     // Collect once
     let schema = Arc::new(transformer.arrow_schema(&df)?);
-    let batches = df.collect().await?;
+    let mut batches = df.collect().await?;
+    if sort {
+        let zones = concat_batches(&schema, &batches)?;
+        batches = vec![sort_by_hilbert(&zones, "z_boundary", "z_zonekey")];
+    }
 
     // Calculate total rows
     let total_rows: i64 = batches.iter().map(|b| b.num_rows() as i64).sum();

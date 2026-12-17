@@ -84,7 +84,8 @@ impl GenerateUtils {
         log_scale: bool,
     ) -> i64 {
         let total_row_count = if log_scale {
-            (scale_base as f64 * (1.0 + libm::log2(scale_factor))) as i64
+            // Negative below a scale factor of 0.5, where the table is empty.
+            ((scale_base as f64 * (1.0 + libm::log2(scale_factor))) as i64).max(0)
         } else {
             (scale_base as f64 * scale_factor) as i64
         };

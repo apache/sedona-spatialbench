@@ -33,9 +33,38 @@ pub async fn generate_zone(
     max_file_size_mb: Option<f32>,
     parquet_row_group_bytes: i64,
     parquet_compression: ParquetCompression,
+    sort: bool,
     geoparquet: bool,
 ) -> io::Result<()> {
     match format {
+        OutputFormat::Parquet if sort => {
+            // The sorted path needs every zone to find each part's rows, so
+            // it always loads the whole table.
+            if part.is_some() && parts.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "The --part option requires the --parts option to be set",
+                ));
+            }
+            let max_file_size_mb = match parts {
+                Some(_) => None,
+                None => max_file_size_mb.or(Some(crate::sort::DEFAULT_MB_PER_FILE)),
+            };
+            let args = ZoneDfArgs::new(
+                1.0f64.max(scale_factor),
+                output_dir,
+                parts,
+                part,
+                max_file_size_mb,
+                parquet_row_group_bytes,
+                parquet_compression,
+                geoparquet,
+            );
+            args.validate().map_err(io::Error::other)?;
+            super::generate_zone_parquet(args, true)
+                .await
+                .map_err(io::Error::other)
+        }
         OutputFormat::Parquet => {
             let parts = parts.unwrap_or(1);
             let args = ZoneDfArgs::new(
@@ -55,7 +84,7 @@ pub async fn generate_zone(
             } else {
                 info!("Generating all {} part(s) for zone table", parts);
             }
-            super::generate_zone_parquet(args)
+            super::generate_zone_parquet(args, false)
                 .await
                 .map_err(io::Error::other)
         }

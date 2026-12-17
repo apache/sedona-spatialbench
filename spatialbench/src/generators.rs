@@ -977,6 +977,12 @@ impl TripGenerator {
         GenerateUtils::calculate_row_count(Self::SCALE_BASE, scale_factor, part, part_count)
     }
 
+    /// Returns the pickup location of the trip with the given key, without
+    /// generating the rest of the row
+    pub fn pickup_location(&self, trip_key: i64) -> Point {
+        trip_pickup_location(&self.spatial_gen, &self.continent_cdf, trip_key)
+    }
+
     /// Returns an iterator over the trip rows
     pub fn iter(&self) -> TripGeneratorIterator {
         TripGeneratorIterator::new(
@@ -1060,8 +1066,8 @@ impl TripGeneratorIterator {
         }
     }
 
-    /// Creates a trip with the given key
-    fn make_trip(&self, trip_key: i64) -> Trip {
+    /// Creates the trip with the given key, which can be any key of the table
+    pub fn make_trip(&self, trip_key: i64) -> Trip {
         let row = trip_key as u64;
 
         // generate customer key, taking into account customer mortality rate
@@ -1124,20 +1130,7 @@ impl TripGeneratorIterator {
         distance_value = (distance_value * 100_000_000.0).round() / 100_000_000.0;
         let distance = TPCHDecimal((distance_value * 100.0) as i64);
 
-        // Select continent based on trip_key and generate pickup location
-        let u = hash_to_unit_u64(trip_key as u64, 0xC0DEC0DE);
-        let idx = self
-            .continent_cdf
-            .iter()
-            .position(|t| u <= t.cdf)
-            .unwrap_or(self.continent_cdf.len() - 1);
-        let continent_affine = &self.continent_cdf[idx].m;
-
-        // Pickup
-        let pickuploc_geom = self.spatial_gen.generate(trip_key as u64, continent_affine);
-        let pickuploc: Point = pickuploc_geom
-            .try_into()
-            .expect("Failed to convert to point");
+        let pickuploc = trip_pickup_location(&self.spatial_gen, &self.continent_cdf, trip_key);
 
         // Generate dropoff using angle and distance
         let angle = row_unit(TripGenerator::DROPOFF_ANGLE_STREAM, row) * std::f64::consts::TAU;
@@ -1206,6 +1199,24 @@ impl TripGeneratorIterator {
             t_dropoffloc: dropoffloc,
         }
     }
+}
+
+/// Selects the continent from the trip key and generates the pickup location
+/// there
+fn trip_pickup_location(
+    spatial_gen: &SpatialGenerator,
+    continent_cdf: &[WeightedTarget],
+    trip_key: i64,
+) -> Point {
+    let u = hash_to_unit_u64(trip_key as u64, 0xC0DEC0DE);
+    let idx = continent_cdf
+        .iter()
+        .position(|t| u <= t.cdf)
+        .unwrap_or(continent_cdf.len() - 1);
+    spatial_gen
+        .generate(trip_key as u64, &continent_cdf[idx].m)
+        .try_into()
+        .expect("Failed to convert to point")
 }
 
 impl Iterator for TripGeneratorIterator {
@@ -1549,6 +1560,18 @@ mod tests {
     }
 
     #[test]
+    fn test_trip_rows_for_any_key_match_the_table() {
+        let generator = TripGenerator::new(0.01, 1, 1);
+        let rows = generator.iter();
+        let trips: Vec<_> = generator.iter().collect();
+        for key in [60_000, 1, 31_337, 2] {
+            let trip = rows.make_trip(key);
+            assert_eq!(trip, trips[key as usize - 1]);
+            assert_eq!(generator.pickup_location(key), trip.t_pickuploc);
+        }
+    }
+
+    #[test]
     fn test_trips_can_end_after_the_last_pickup_date() {
         for (key, pickup, dropoff) in [
             (100_697, "1998-12-31 22:41:27", "1999-01-01 01:22:08"),
@@ -1631,6 +1654,24 @@ mod tests {
         assert_ne!(first.t_custkey, later.t_custkey);
         assert_ne!(first.t_vehiclekey, later.t_vehiclekey);
         assert_ne!(first.t_pickuptime.to_ymd(), later.t_pickuptime.to_ymd());
+    }
+
+    #[test]
+    fn test_building_row_count_is_never_negative() {
+        for (scale_factor, rows) in [
+            (0.001, 0),
+            (0.01, 0),
+            (0.1, 0),
+            (0.5, 0),
+            (1.0, 20_000),
+            (10.0, 86_438),
+        ] {
+            assert_eq!(
+                BuildingGenerator::calculate_row_count(scale_factor, 1, 1),
+                rows,
+                "scale factor {scale_factor}"
+            );
+        }
     }
 
     #[test]

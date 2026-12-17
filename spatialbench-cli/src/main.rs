@@ -29,6 +29,7 @@ mod parquet;
 mod plan;
 mod runner;
 mod s3_writer;
+mod sort;
 mod spatial_config_file;
 mod statistics;
 mod tbl;
@@ -137,6 +138,29 @@ struct Cli {
     #[arg(long, default_value_t = DEFAULT_PARQUET_ROW_GROUP_BYTES)]
     parquet_row_group_bytes: i64,
 
+    /// Row order of the trip, building and zone tables in Parquet output
+    ///
+    /// `hilbert` orders each of these tables across all of its files by the
+    /// Hilbert curve position of its geometry (the trip pickup point and the
+    /// center of each building and zone bounding box), then by primary key.
+    /// Each file then covers one area, and each row group a part of it.
+    ///
+    /// With `hilbert`, `--parts K --part b` writes the b-th of K ranges in
+    /// sort order, and when neither `--parts` nor `--mb-per-file` is given,
+    /// each of these tables is split into files of about 256 MB. With
+    /// `--stdout`, trip and building are written as one file each. The other
+    /// tables keep primary key order.
+    ///
+    /// Sorting the trip table needs temporary disk space, 12 bytes for each row
+    /// that the run writes. The temporary file is next to the output files, or
+    /// in the system's temporary directory for S3 and `--stdout` output, where
+    /// `TMPDIR` can change its location.
+    ///
+    /// Write sorted tables to a new, empty directory. Sorted and unsorted files
+    /// can have the same names, and files that already exist are skipped.
+    #[arg(long, default_value = "none")]
+    sort: SortOrder,
+
     /// Write GeoParquet 2.0 files
     ///
     /// Geometry columns use the Parquet `GEOMETRY` logical type, with bounding
@@ -242,6 +266,14 @@ enum OutputFormat {
     Parquet,
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq, ValueEnum)]
+enum SortOrder {
+    /// Primary key order
+    None,
+    /// Hilbert curve order of the geometry, across all files of a table
+    Hilbert,
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     // Parse command line arguments
@@ -338,6 +370,19 @@ impl Cli {
             }
         }
 
+        if self.sort != SortOrder::None && self.format != OutputFormat::Parquet {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The --sort option requires --format parquet",
+            ));
+        }
+        if let (SortOrder::Hilbert, Some(parts @ ..=0)) = (self.sort, self.parts) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Invalid --parts. Expected a number greater than zero, got {parts}"),
+            ));
+        }
+
         // Determine what files to generate
         let mut output_plan_generator = OutputPlanGenerator::new(
             self.format,
@@ -349,9 +394,17 @@ impl Cli {
             self.output_dir.clone(),
         );
 
+        let mut sorted_tables = Vec::new();
         for table in tables {
             if table == Table::Zone {
                 self.generate_zone().await?
+            } else if self.sort == SortOrder::Hilbert && sort::is_sorted(table) {
+                sorted_tables.push(output_plan_generator.generate_sorted_plans(
+                    table,
+                    self.part,
+                    self.parts,
+                    self.mb_per_file,
+                )?);
             } else {
                 output_plan_generator.generate_plans(
                     table,
@@ -375,6 +428,9 @@ impl Cli {
         // Run
         let runner = runner::PlanRunner::new(output_plans, self.num_threads);
         runner.run().await?;
+        for sorted_table in sorted_tables {
+            sort::write_sorted_table(sorted_table, self.num_threads).await?;
+        }
         info!("Generation complete!");
         Ok(())
     }
@@ -395,6 +451,7 @@ impl Cli {
             self.mb_per_file,
             self.parquet_row_group_bytes,
             self.parquet_compression,
+            self.sort == SortOrder::Hilbert,
             self.geoparquet,
         )
         .await

@@ -19,8 +19,9 @@
 //! * [`OutputPlan`]: an output file that will be generated
 //! * [`OutputPlanGenerator`]: plans the output files to be generated
 
-use crate::plan::GenerationPlan;
+use crate::plan::{GenerationPlan, OutputSize};
 use crate::s3_writer::{build_s3_client, parse_s3_uri};
+use crate::sort::{SortedTable, DEFAULT_MB_PER_FILE};
 use crate::{OutputFormat, Table};
 use log::debug;
 use object_store::ObjectStore;
@@ -237,10 +238,66 @@ impl OutputPlanGenerator {
         Ok(())
     }
 
+    /// Plans the files of a table that is sorted across its files (see
+    /// [`crate::sort`]): file `cli_part` of the file count, or all of them.
+    ///
+    /// The file count comes from `--parts` or `--mb-per-file`, and otherwise
+    /// from [`DEFAULT_MB_PER_FILE`], or is one on stdout. Several files on
+    /// stdout are an error, because joined Parquet files are not a valid file.
+    pub fn generate_sorted_plans(
+        &mut self,
+        table: Table,
+        cli_part: Option<i32>,
+        cli_part_count: Option<i32>,
+        output_file_size_mb: Option<f32>,
+    ) -> io::Result<SortedTable> {
+        let part_count = match (cli_part, cli_part_count) {
+            (Some(_), None) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "The --part option requires the --parts option to be set",
+                ))
+            }
+            (_, Some(part_count)) => part_count,
+            (None, None) if self.stdout && output_file_size_mb.is_none() => 1,
+            (None, None) => self.calculate_parts_from_file_size(
+                table,
+                output_file_size_mb.unwrap_or(DEFAULT_MB_PER_FILE),
+            ),
+        };
+        if self.stdout && cli_part.is_none() && part_count > 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("The --sort option can only write one file to stdout, but table {table} has {part_count}"),
+            ));
+        }
+        let parts = match cli_part {
+            Some(part) => part..=part,
+            None => 1..=part_count,
+        };
+        let files = parts
+            .map(|part| {
+                let plan = self.plan(table, Some(part), Some(part_count))?;
+                Ok((part as usize - 1, plan))
+            })
+            .collect::<io::Result<_>>()?;
+        let row_groups_per_file = OutputSize::new(
+            table,
+            self.scale_factor,
+            self.format,
+            self.parquet_row_group_bytes,
+        )
+        .with_scaled_row_count(part_count)
+        .part_count();
+        Ok(SortedTable {
+            file_count: part_count as usize,
+            row_groups_per_file: row_groups_per_file as usize,
+            files,
+        })
+    }
+
     /// Calculate the number of parts needed to approximate output file size
     fn calculate_parts_from_file_size(&self, table: Table, max_size_mb: f32) -> i32 {
-        use crate::plan::OutputSize;
-
         let output_size = OutputSize::new(
             table,
             self.scale_factor,
@@ -269,6 +326,17 @@ impl OutputPlanGenerator {
         cli_part: Option<i32>,
         cli_part_count: Option<i32>,
     ) -> io::Result<()> {
+        let plan = self.plan(table, cli_part, cli_part_count)?;
+        self.output_plans.push(plan);
+        Ok(())
+    }
+
+    fn plan(
+        &mut self,
+        table: Table,
+        cli_part: Option<i32>,
+        cli_part_count: Option<i32>,
+    ) -> io::Result<OutputPlan> {
         let generation_plan = GenerationPlan::try_new(
             table,
             self.format,
@@ -281,7 +349,7 @@ impl OutputPlanGenerator {
 
         let output_location = self.output_location(table, cli_part)?;
 
-        let plan = OutputPlan::new(
+        Ok(OutputPlan::new(
             table,
             self.scale_factor,
             self.format,
@@ -289,10 +357,7 @@ impl OutputPlanGenerator {
             self.geoparquet,
             output_location,
             generation_plan,
-        );
-
-        self.output_plans.push(plan);
-        Ok(())
+        ))
     }
 
     /// Return the output location for the given table
@@ -375,5 +440,30 @@ impl OutputPlanGenerator {
     /// Return the output plans generated so far
     pub fn build(self) -> Vec<OutputPlan> {
         self.output_plans
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::DEFAULT_PARQUET_ROW_GROUP_BYTES;
+
+    #[test]
+    fn test_sorted_table_is_one_file_on_stdout_by_default() {
+        let file_count = |stdout| {
+            let mut generator = OutputPlanGenerator::new(
+                OutputFormat::Parquet,
+                1.0,
+                Compression::SNAPPY,
+                DEFAULT_PARQUET_ROW_GROUP_BYTES,
+                false,
+                stdout,
+                tempfile::tempdir().unwrap().path().to_path_buf(),
+            );
+            let sorted = generator.generate_sorted_plans(Table::Trip, None, None, None);
+            sorted.unwrap().files.len()
+        };
+        assert_eq!(file_count(false), 2);
+        assert_eq!(file_count(true), 1);
     }
 }

@@ -217,6 +217,20 @@ spatialbench-cli --scale-factor 1 --mb-per-file 256 --output-dir sf1-parquet
 spatialbench-cli --scale-factor 10 --mb-per-file 256 --output-dir sf10-parquet
 ```
 
+#### Sort Spatial Tables by Location
+
+With `--sort hilbert`, the trip, building and zone tables are ordered by the Hilbert curve position of their geometry, across all of their files. Each file and row group then covers a compact area. File `b` of `K` holds the `b`-th range in this order, so `--parts K --part b` still writes one file. When neither `--parts` nor `--mb-per-file` is given, each sorted table is split into files of about 256 MB. With `--stdout`, trip and building are written as one file each. This option is only available for Parquet output.
+
+Add `--geoparquet` to also write a bounding box for each row group, which lets readers skip the row groups outside the area of a query.
+
+Sorting the trip table needs temporary disk space, 12 bytes for each row that the run writes. The temporary file is next to the output files, or in the system's temporary directory for S3 and `--stdout` output, where `TMPDIR` can change its location.
+
+Write sorted tables to a new, empty directory. Sorted and unsorted files can have the same names, and the generator skips files that already exist.
+
+```bash
+spatialbench-cli --scale-factor 10 --sort hilbert --output-dir sf10-sorted
+```
+
 #### Write GeoParquet 2.0
 
 By default, the geometry columns (`t_pickuploc`, `t_dropoffloc`, `b_boundary`, `z_boundary`) are plain binary WKB,
