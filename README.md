@@ -49,6 +49,8 @@ The queries read the default output, which stores geometry columns as WKB. If yo
 ```bash
 ./spatialbench-queries/print_queries.py <dialect> --geoparquet
 ```
+`print_geography_queries.py` prints the geography queries, and takes the same flag for data generated with
+`--geoparquet=geography`.
 
 ## Automated Benchmarks
 

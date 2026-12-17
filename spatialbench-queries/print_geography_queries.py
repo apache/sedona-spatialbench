@@ -42,6 +42,7 @@ class GeographySpatialBenchBenchmark:
     # subclassing SpatialBenchBenchmark would silently reintroduce the geometry q12 into
     # this suite.
     queries = SpatialBenchBenchmark.queries
+    geoparquet_queries = SpatialBenchBenchmark.geoparquet_queries
 
     def dialect(self) -> str:
         """Return the dialect of the benchmark."""
@@ -53,8 +54,7 @@ class GeographySpatialBenchBenchmark:
 -- Q1 (Geography): Find trips starting within 50km of Sedona city center, ordered by geodesic distance
 SELECT
    t.t_tripkey,
-   -- A point's coordinates are identical under either edge interpretation, so the lon/lat
-   -- projection stays on the geometry accessor, which is the more widely available one.
+   -- A point's coordinates are identical under either edge interpretation.
    ST_X(ST_GeomFromWKB(t.t_pickuploc)) AS pickup_lon, ST_Y(ST_GeomFromWKB(t.t_pickuploc)) AS pickup_lat,
    t.t_pickuptime,
    ST_Distance(ST_GeogFromWKB(t.t_pickuploc), ST_GeogFromWKT('POINT (-111.7610 34.8697)')) AS distance_to_center -- metres
@@ -280,9 +280,10 @@ def main():
         "SedonaDB": SedonaDBGeographySpatialBenchBenchmark,
     }
 
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <dialect>")
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--geoparquet"]):
+        print(f"Usage: {sys.argv[0]} <dialect> [--geoparquet]")
         print(f"Available dialects: {', '.join(query_classes.keys())}")
+        print("--geoparquet prints the queries for data generated with spatialbench-cli --geoparquet=geography")
         sys.exit(1)
 
     dialect_arg = sys.argv[1]
@@ -292,7 +293,8 @@ def main():
         print(f"Available dialects: {', '.join(query_classes.keys())}")
         sys.exit(1)
 
-    queries = query_classes[dialect_arg]().queries()
+    benchmark = query_classes[dialect_arg]()
+    queries = benchmark.geoparquet_queries() if "--geoparquet" in sys.argv else benchmark.queries()
 
     for query in queries.values():
         print(query)
