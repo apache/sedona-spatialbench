@@ -117,7 +117,7 @@ fn wkb_geometry_types(batches: &[RecordBatch], name: &str) -> Vec<&'static str> 
 ///
 /// The Parquet writer stores such columns with the Parquet logical type
 /// `geo_type`, and writes geospatial statistics (bounding box and geometry
-/// types) for `GEOMETRY` columns.
+/// types) for them.
 pub fn geoparquet_schema(schema: &Schema, geo_type: GeoType) -> Schema {
     // GeoArrow calls this key `edges`, but parquet 58 writes GEOMETRY for that
     // key and GEOGRAPHY only for `algorithm`. parquet 59 fixes this. Readers

@@ -36,7 +36,8 @@ fn test_write_geoparquet() {
 }
 
 /// `--geoparquet=geography` writes the same values with the Parquet GEOGRAPHY
-/// logical type, and the `geo` metadata gives their edges and orientation.
+/// logical type and bounding boxes. The `geo` metadata gives their edges and
+/// orientation.
 #[test]
 fn test_write_geoparquet_geography() {
     let logical_type = LogicalType::Geography {
@@ -144,9 +145,6 @@ fn check_geoparquet(flag: &str, expected_type: LogicalType) {
                 "{table}.{}",
                 column.name()
             );
-            if is_geography {
-                continue;
-            }
             for row_group in metadata.row_groups() {
                 let stats = row_group
                     .column(idx)

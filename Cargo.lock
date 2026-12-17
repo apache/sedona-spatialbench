@@ -3626,6 +3626,8 @@ dependencies = [
  "datafusion",
  "env_logger",
  "futures",
+ "geo",
+ "geo-traits",
  "log",
  "num_cpus",
  "object_store",
@@ -3641,6 +3643,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "wkb",
 ]
 
 [[package]]
