@@ -33,5 +33,6 @@ categories = ["science::geo", "database", "data-structures", "development-tools"
 [dependencies]
 rand = { version = "0.8", features = ["small_rng"] }
 geo = { workspace = true }
+libm = "0.2.16"
 once_cell = "1.21.3"
 serde = { version = "1.0.219", features = ["derive"] }

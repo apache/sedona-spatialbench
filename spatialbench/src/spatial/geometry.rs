@@ -106,8 +106,8 @@ pub fn generate_polygon_geom(
         .iter()
         .map(|&ang| {
             let (x0, y0) = (
-                center.0 + config.polysize * ang.cos(),
-                center.1 + config.polysize * ang.sin(),
+                center.0 + config.polysize * libm::cos(ang),
+                center.1 + config.polysize * libm::sin(ang),
             );
             let (x1, y1) = apply_affine(x0, y0, m);
             let (xr, yr) = round_coordinates(x1, y1, GEOMETRY_PRECISION);

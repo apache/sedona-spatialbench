@@ -41,7 +41,7 @@ pub fn spider_seed_for_index(index: u64, global_seed: u64) -> u64 {
 pub fn rand_normal(rng: &mut StdRng, mu: f64, sigma: f64) -> f64 {
     let u1: f64 = rng.gen();
     let u2: f64 = rng.gen();
-    mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+    mu + sigma * (-2.0 * libm::log(u1)).sqrt() * libm::cos(2.0 * PI * u2)
 }
 
 #[inline]
@@ -57,6 +57,14 @@ pub fn hash_to_unit_u64(x: u64, salt: u64) -> f64 {
 pub fn u01_from_seed(seed: u64) -> f64 {
     let z = spider_seed_for_index(seed, 0xA1CE_CAFE);
     ((z >> 11) as f64) / ((1u64 << 53) as f64)
+}
+
+/// Turns `u1` in `(0, 1]` and `u2` in `[0, 1)` into two independent standard
+/// normal values with the Box-Muller transform.
+pub fn box_muller(u1: f64, u2: f64) -> (f64, f64) {
+    let r = (-2.0 * libm::log(u1)).sqrt();
+    let (sin, cos) = libm::sincos(2.0 * PI * u2);
+    (r * cos, r * sin)
 }
 
 #[inline]
@@ -110,7 +118,7 @@ pub fn build_cdf_from_weights(mut w: Vec<f64>) -> Vec<f64> {
 pub fn pareto_draw(u: f64, alpha: f64, xm: f64) -> f64 {
     let a = alpha.max(1e-6);
     let s = xm.max(1e-12);
-    s / (1.0 - u).powf(1.0 / a)
+    s / libm::pow(1.0 - u, 1.0 / a)
 }
 
 pub fn sample_normal_count(mu: f64, sd: f64, min_v: u32, max_v: u32, seed: u64) -> u32 {

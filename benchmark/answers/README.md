@@ -60,6 +60,9 @@ number of zones touched by 1000 trips) but is not capped at 100.
 
 ## How they are generated
 
+- **Data version 1:** the answers are for the Hugging Face v0.1.0 data, which the benchmark
+  downloads. Data version 2 (`spatialbench::DATA_VERSION`) changes the trip table, so the
+  answers need regenerating when version 2 data is published.
 - **SedonaDB is the reference oracle** — the answers are the output of the canonical
   SedonaDB dialect on the SpatialBench dataset, produced by the benchmark run in CI (the
   `--result-dir` dumps), not on a local machine.
