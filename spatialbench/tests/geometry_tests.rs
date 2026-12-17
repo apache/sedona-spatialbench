@@ -28,9 +28,12 @@
 #[cfg(test)]
 mod geometry_tests {
     use geo::{Validation, Winding};
+    use rand::rngs::StdRng;
+    use rand::SeedableRng;
     use spatialbench::generators::{BuildingGenerator, TripGenerator};
-    use spatialbench::spatial::geometry::GEOMETRY_PRECISION;
-    use spatialbench::spatial::utils::crosses_dateline;
+    use spatialbench::spatial::geometry::{emit_geom, GEOMETRY_PRECISION};
+    use spatialbench::spatial::utils::{crosses_dateline, round_coordinate};
+    use spatialbench::spatial::{GeomType, SpatialConfig, SpatialDefaults};
 
     #[test]
     fn test_trip_coordinates_are_valid() {
@@ -86,6 +89,33 @@ mod geometry_tests {
                 "Building {} has invalid polygon",
                 building.b_buildingkey
             );
+            for coord in polygon.exterior().coords() {
+                assert!(
+                    (-180.0..=180.0).contains(&coord.x),
+                    "Building {} longitude out of range: {}",
+                    building.b_buildingkey,
+                    coord.x
+                );
+                assert_eq!(coord.x, round_coordinate(coord.x, GEOMETRY_PRECISION));
+            }
+        }
+    }
+
+    #[test]
+    fn test_polygons_past_the_dateline_wrap_around() {
+        let config = SpatialConfig {
+            width: 1.0,
+            height: 1.0,
+            ..SpatialDefaults::building_default().config
+        };
+        for geom_type in [GeomType::Box, GeomType::Polygon] {
+            let emit = |west: f64| {
+                let region = [1.0, 0.0, west, 0.0, 1.0, 0.0];
+                let mut rng = StdRng::seed_from_u64(1);
+                emit_geom((0.5, 0.5), geom_type, &config, &mut rng, &region)
+            };
+            assert_eq!(emit(181.0), emit(-179.0));
+            assert_eq!(emit(-182.0), emit(178.0));
         }
     }
 

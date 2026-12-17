@@ -16,7 +16,7 @@
 // under the License.
 
 use crate::spatial::utils::{
-    apply_affine, clamp_polygon_to_dateline, crosses_dateline, round_coordinates,
+    apply_affine, clamp_polygon_to_dateline, crosses_dateline, round_coordinate, round_coordinates,
     wrap_around_longitude,
 };
 use crate::spatial::{GeomType, SpatialConfig};
@@ -79,6 +79,7 @@ pub fn generate_box_geom(
     if crosses_dateline(&polygon) {
         polygon = clamp_polygon_to_dateline(&polygon);
     }
+    wrap_polygon_past_dateline(&mut polygon);
 
     polygon = polygon.orient(Direction::Default);
     Geometry::Polygon(polygon)
@@ -125,7 +126,20 @@ pub fn generate_polygon_geom(
     if crosses_dateline(&polygon) {
         polygon = clamp_polygon_to_dateline(&polygon);
     }
+    wrap_polygon_past_dateline(&mut polygon);
 
     polygon = polygon.orient(Direction::Default);
     Geometry::Polygon(polygon)
+}
+
+/// Moves a polygon that lies entirely outside -180 to 180 degrees of longitude back into that
+/// range. Other polygons stay as they are.
+fn wrap_polygon_past_dateline(polygon: &mut Polygon) {
+    if polygon.exterior().coords().all(|c| c.x.abs() > 180.0) {
+        polygon.exterior_mut(|ring| {
+            for c in ring.coords_mut() {
+                c.x = round_coordinate(wrap_around_longitude(c.x), GEOMETRY_PRECISION);
+            }
+        });
+    }
 }
