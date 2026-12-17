@@ -1657,6 +1657,24 @@ mod tests {
     }
 
     #[test]
+    fn test_building_row_count_is_never_negative() {
+        for (scale_factor, rows) in [
+            (0.001, 0),
+            (0.01, 0),
+            (0.1, 0),
+            (0.5, 0),
+            (1.0, 20_000),
+            (10.0, 86_438),
+        ] {
+            assert_eq!(
+                BuildingGenerator::calculate_row_count(scale_factor, 1, 1),
+                rows,
+                "scale factor {scale_factor}"
+            );
+        }
+    }
+
+    #[test]
     fn test_building_parts_match_the_full_table() {
         // Building rows scale with log2 of the scale factor, so at SF10 the
         // parts must start from that row count, not from 20,000 * SF.
