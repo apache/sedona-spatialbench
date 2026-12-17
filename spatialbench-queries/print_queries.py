@@ -63,7 +63,7 @@ class SpatialBenchBenchmark:
         """Returns the queries for --geoparquet output, where geometry columns need no decoding and have a CRS."""
         queries = {}
         for name, query in self.queries().items():
-            query = re.sub(r"ST_GeomFromWKB\(([\w.]+)\)", r"\1", query)
+            query = re.sub(r"ST_Geo[mg]FromWKB\(([\w.]+)\)", r"\1", query)
             # Literals need the CRS of the columns they are compared with. DuckDB accepts literals without one, and its
             # ST_GeomFromText takes no SRID.
             if self.dialect() != "DuckDB":

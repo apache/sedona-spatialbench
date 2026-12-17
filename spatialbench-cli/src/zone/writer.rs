@@ -41,10 +41,9 @@ impl ParquetWriter {
         let rows_per_group =
             stats.compute_rows_per_group(args.parquet_row_group_bytes, 128 * 1024 * 1024);
 
-        let schema = if args.geoparquet {
-            Arc::new(geoparquet_schema(&schema))
-        } else {
-            schema
+        let schema = match args.geoparquet {
+            Some(geo_type) => Arc::new(geoparquet_schema(&schema, geo_type)),
+            None => schema,
         };
 
         debug!("Using row group size: {} rows", rows_per_group);
@@ -64,11 +63,11 @@ impl ParquetWriter {
     /// because that schema declares `z_boundary` as `geoarrow.wkb` over
     /// `BinaryView`, which readers such as GDAL reject.
     fn writer_options(&self, batches: &[RecordBatch]) -> ArrowWriterOptions {
-        let key_value_metadata = if self.args.geoparquet {
-            geoparquet_metadata(&self.schema, Some(batches)).map(|kv| vec![kv])
-        } else {
-            None
-        };
+        let key_value_metadata = self
+            .args
+            .geoparquet
+            .and_then(|geo_type| geoparquet_metadata(&self.schema, geo_type, Some(batches)))
+            .map(|kv| vec![kv]);
         let props = WriterProperties::builder()
             .set_compression(self.args.parquet_compression)
             .set_max_row_group_row_count(Some(self.rows_per_group))
@@ -76,7 +75,7 @@ impl ParquetWriter {
             .build();
         ArrowWriterOptions::new()
             .with_properties(props)
-            .with_skip_arrow_metadata(self.args.geoparquet)
+            .with_skip_arrow_metadata(self.args.geoparquet.is_some())
     }
 
     pub async fn write(&self, batches: &[RecordBatch]) -> Result<()> {
@@ -180,5 +179,64 @@ impl ParquetWriter {
         );
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parquet::GeoType;
+    use arrow::array::BinaryViewArray;
+    use arrow::datatypes::{DataType, Field, Schema};
+    use parquet::basic::{Compression, EdgeInterpolationAlgorithm, LogicalType};
+    use parquet::file::metadata::ParquetMetaDataReader;
+    use std::fs::File;
+
+    /// Geography zones have the same file metadata as geometry zones, apart from
+    /// the Parquet type, the edges and the orientation.
+    #[test]
+    fn test_write_geography() {
+        let output_dir = tempfile::tempdir().unwrap();
+        let args = ZoneDfArgs::new(
+            1.0,
+            output_dir.path().to_path_buf(),
+            None,
+            None,
+            None,
+            128 * 1024 * 1024,
+            Compression::SNAPPY,
+            Some(GeoType::Geography),
+        );
+        let schema = Schema::new(vec![Field::new("z_boundary", DataType::BinaryView, true)]);
+        let schema = Arc::new(schema);
+        // A polygon without rings
+        let zones = BinaryViewArray::from_iter_values([[1, 3, 0, 0, 0, 0, 0, 0, 0]]);
+        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(zones)]).unwrap();
+        ParquetWriter::new(&args, &ZoneTableStats::new(1.0, None), schema)
+            .write_local(&[batch])
+            .unwrap();
+
+        let mut reader = ParquetMetaDataReader::new();
+        let file = File::open(output_dir.path().join("zone.parquet")).unwrap();
+        reader.try_parse(&file).unwrap();
+        let metadata = reader.finish().unwrap();
+        let file_metadata = metadata.file_metadata();
+        assert_eq!(
+            file_metadata.schema_descr().column(0).logical_type_ref(),
+            Some(&LogicalType::Geography {
+                crs: None,
+                algorithm: Some(EdgeInterpolationAlgorithm::SPHERICAL),
+            })
+        );
+        // The embedded Arrow schema would hold a key that GeoArrow doesn't define.
+        let [geo] = &file_metadata.key_value_metadata().unwrap()[..] else {
+            panic!("expected only the geo metadata");
+        };
+        let geo: serde_json::Value = serde_json::from_str(geo.value.as_ref().unwrap()).unwrap();
+        let expected = serde_json::json!({
+            "encoding": "WKB", "geometry_types": ["Polygon"],
+            "edges": "spherical", "orientation": "counterclockwise"
+        });
+        assert_eq!(geo["columns"]["z_boundary"], expected);
     }
 }

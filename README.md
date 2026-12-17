@@ -49,6 +49,8 @@ The queries read the default output, which stores geometry columns as WKB. If yo
 ```bash
 ./spatialbench-queries/print_queries.py <dialect> --geoparquet
 ```
+`print_geography_queries.py` prints the geography queries, and takes the same flag for data generated with
+`--geoparquet=geography`.
 
 ## Automated Benchmarks
 
@@ -242,6 +244,9 @@ GeoParquet see geometry columns in longitude and latitude. Other readers should 
 ```bash
 spatialbench-cli -s 1 --tables trip,building,zone --geoparquet --output-dir sf1-geoparquet
 ```
+
+`--geoparquet=geography` writes the same rows with the Parquet `GEOGRAPHY` logical type, where edges are great circles on
+a sphere. Some engines read `GEOGRAPHY` columns as planar geometry, so check how your engine reads them.
 
 #### Generate Data Directly to S3
 

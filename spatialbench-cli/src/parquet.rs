@@ -20,6 +20,7 @@
 use crate::statistics::WriteStatistics;
 use arrow::array::{AsArray, RecordBatch};
 use arrow::datatypes::{DataType, Schema, SchemaRef};
+use clap::ValueEnum;
 use futures::StreamExt;
 use log::debug;
 use parquet::arrow::arrow_writer::{compute_leaves, ArrowColumnChunk, ArrowRowGroupWriterFactory};
@@ -35,6 +36,15 @@ use std::io;
 use std::io::Write;
 use std::sync::Arc;
 use tokio::sync::mpsc::{Receiver, Sender};
+
+/// The Parquet type of the geometry columns in GeoParquet output
+#[derive(Debug, Copy, Clone, PartialEq, Eq, ValueEnum)]
+pub enum GeoType {
+    /// `GEOMETRY`, with edges that are straight lines in longitude and latitude
+    Geometry,
+    /// `GEOGRAPHY`, with edges that are great circles on a sphere
+    Geography,
+}
 
 /// Columns that hold WKB geometries in longitude/latitude, across all tables,
 /// with their GeoParquet `geometry_types`. Zone geometries are Overture
@@ -105,9 +115,17 @@ fn wkb_geometry_types(batches: &[RecordBatch], name: &str) -> Vec<&'static str> 
 /// Returns `schema` with the `geoarrow.wkb` extension type on its geometry
 /// columns.
 ///
-/// The Parquet writer stores such columns with the Parquet `GEOMETRY` logical
-/// type and writes geospatial statistics (bounding box and geometry types).
-pub fn geoparquet_schema(schema: &Schema) -> Schema {
+/// The Parquet writer stores such columns with the Parquet logical type
+/// `geo_type`, and writes geospatial statistics (bounding box and geometry
+/// types) for them.
+pub fn geoparquet_schema(schema: &Schema, geo_type: GeoType) -> Schema {
+    // GeoArrow calls this key `edges`, but parquet 58 writes GEOMETRY for that
+    // key and GEOGRAPHY only for `algorithm`. parquet 59 fixes this. Readers
+    // never see the key, because GeoParquet files don't embed the Arrow schema.
+    let extension_metadata = match geo_type {
+        GeoType::Geometry => "{}",
+        GeoType::Geography => r#"{"algorithm":"spherical"}"#,
+    };
     let fields: Vec<_> = schema
         .fields()
         .iter()
@@ -121,7 +139,7 @@ pub fn geoparquet_schema(schema: &Schema) -> Schema {
             // OGC:CRS84 (lon/lat). parquet 58 writes `{"crs":"OGC:CRS84"}` as
             // the quoted string `"OGC:CRS84"`, and parquet 59 reads `{}` as
             // `srid:0`, so check `test_write_geoparquet` on a parquet upgrade.
-            metadata.insert("ARROW:extension:metadata".into(), "{}".into());
+            metadata.insert("ARROW:extension:metadata".into(), extension_metadata.into());
             Arc::new(field.as_ref().clone().with_metadata(metadata))
         })
         .collect();
@@ -137,7 +155,11 @@ pub fn geoparquet_schema(schema: &Schema) -> Schema {
 ///
 /// `bbox` is left out because the row-group geospatial statistics already
 /// carry it, and `crs` is left out because the default (OGC:CRS84) applies.
-pub fn geoparquet_metadata(schema: &Schema, batches: Option<&[RecordBatch]>) -> Option<KeyValue> {
+pub fn geoparquet_metadata(
+    schema: &Schema,
+    geo_type: GeoType,
+    batches: Option<&[RecordBatch]>,
+) -> Option<KeyValue> {
     let geometry_fields: Vec<_> = schema
         .fields()
         .iter()
@@ -151,7 +173,14 @@ pub fn geoparquet_metadata(schema: &Schema, batches: Option<&[RecordBatch]>) -> 
                 Some(batches) => wkb_geometry_types(batches, name),
                 None => types.to_vec(),
             };
-            let column = json!({ "encoding": "WKB", "geometry_types": types });
+            let mut column = json!({ "encoding": "WKB", "geometry_types": types });
+            if geo_type == GeoType::Geography {
+                column["edges"] = "spherical".into();
+                // GeoParquet recommends this for spherical edges, where a ring
+                // alone doesn't tell which side is inside. Overture's zones
+                // have it, and buildings are generated with it.
+                column["orientation"] = "counterclockwise".into();
+            }
             (name.to_string(), column)
         })
         .collect();
@@ -183,15 +212,15 @@ pub trait AsyncFinalize: Write + Send + 'static {
 /// Note the input is an iterator of [`RecordBatchIterator`]; The batches
 /// produced by each iterator is encoded as its own row group.
 ///
-/// When `geoparquet` is true, the file is GeoParquet 2.0: geometry columns use
-/// the Parquet `GEOMETRY` logical type (see [`geoparquet_schema`]) and the file
-/// carries `geo` metadata (see [`geoparquet_metadata`]).
+/// When `geoparquet` is set, the file is GeoParquet 2.0: geometry columns use
+/// that Parquet logical type (see [`geoparquet_schema`]) and the file carries
+/// `geo` metadata (see [`geoparquet_metadata`]).
 pub async fn generate_parquet<W: AsyncFinalize, I>(
     writer: W,
     iter_iter: I,
     num_threads: usize,
     parquet_compression: Compression,
-    geoparquet: bool,
+    geoparquet: Option<GeoType>,
 ) -> Result<(), io::Error>
 where
     I: Iterator<Item: RecordBatchIterator> + 'static,
@@ -208,9 +237,9 @@ where
     };
     let mut schema = Arc::clone(first_iter.schema());
     let mut key_value_metadata = None;
-    if geoparquet {
-        key_value_metadata = geoparquet_metadata(&schema, None).map(|kv| vec![kv]);
-        schema = Arc::new(geoparquet_schema(&schema));
+    if let Some(geo_type) = geoparquet {
+        key_value_metadata = geoparquet_metadata(&schema, geo_type, None).map(|kv| vec![kv]);
+        schema = Arc::new(geoparquet_schema(&schema, geo_type));
     }
 
     // Compute the parquet schema

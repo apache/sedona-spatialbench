@@ -32,6 +32,8 @@ categories = ["science::geo", "database", "command-line-utilities", "development
 arrow = "58"
 parquet = { version = "58", features = ["geospatial"] }
 parquet-geospatial = "58"
+geo-traits = "0.3"
+wkb = "0.9"
 clap = { version = "4.5.32", features = ["derive"] }
 spatialbench = { path = "../spatialbench", version = "0.3.0"}
 spatialbench-arrow = { path = "../spatialbench-arrow", version = "0.3.0" }
@@ -52,5 +54,6 @@ tempfile = "3.20.0"
 
 [dev-dependencies]
 assert_cmd = "2.0"
+geo = { workspace = true }
 predicates = "3.0"
 sha2 = "0.11"

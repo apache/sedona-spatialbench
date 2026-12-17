@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use crate::parquet::GeoType;
 use log::info;
 use parquet::basic::Compression as ParquetCompression;
 use std::io;
@@ -34,7 +35,7 @@ pub async fn generate_zone(
     parquet_row_group_bytes: i64,
     parquet_compression: ParquetCompression,
     sort: bool,
-    geoparquet: bool,
+    geoparquet: Option<GeoType>,
 ) -> io::Result<()> {
     match format {
         OutputFormat::Parquet if sort => {

@@ -24,6 +24,7 @@
 //! See the documentation on [`Cli`] for more information on the command line
 mod csv;
 mod generate;
+mod geography;
 mod output_plan;
 mod parquet;
 mod plan;
@@ -36,12 +37,14 @@ mod tbl;
 mod zone;
 
 use crate::generate::Sink;
+use crate::geography::GeographyStatsFactory;
 use crate::output_plan::OutputPlanGenerator;
 use crate::parquet::*;
 use crate::plan::{GenerationPlan, DEFAULT_PARQUET_ROW_GROUP_BYTES};
 use crate::spatial_config_file::parse_yaml;
 use crate::statistics::WriteStatistics;
 use ::parquet::basic::Compression;
+use ::parquet::geospatial::accumulator::init_geo_stats_accumulator_factory;
 use clap::builder::TypedValueParser;
 use clap::{Parser, ValueEnum};
 use log::{debug, info, LevelFilter};
@@ -52,6 +55,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Stdout, Write};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Parser)]
@@ -165,10 +169,17 @@ struct Cli {
     ///
     /// Geometry columns use the Parquet `GEOMETRY` logical type, with bounding
     /// box and geometry type statistics, and each file carries GeoParquet `geo`
-    /// metadata. Without this flag, geometry columns are plain binary WKB,
-    /// which every Parquet reader can load.
-    #[arg(long, default_value_t = false)]
-    geoparquet: bool,
+    /// metadata. With `--geoparquet=geography`, they use the `GEOGRAPHY` logical
+    /// type and hold the same values. Without this flag, geometry columns are
+    /// plain binary WKB, which every Parquet reader can load.
+    #[arg(
+        long,
+        value_name = "TYPE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "geometry"
+    )]
+    geoparquet: Option<GeoType>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -278,6 +289,8 @@ enum SortOrder {
 async fn main() -> io::Result<()> {
     // Parse command line arguments
     let cli = Cli::parse();
+    // All Parquet writers of the process use this factory.
+    init_geo_stats_accumulator_factory(Arc::new(GeographyStatsFactory))?;
     cli.main().await
 }
 
@@ -365,7 +378,7 @@ impl Cli {
                     "Warning: Parquet row group size option set but not generating Parquet files"
                 );
             }
-            if self.geoparquet {
+            if self.geoparquet.is_some() {
                 eprintln!("Warning: --geoparquet option set but not generating Parquet files");
             }
         }

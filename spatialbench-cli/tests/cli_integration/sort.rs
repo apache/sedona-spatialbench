@@ -65,36 +65,38 @@ fn test_sorted_empty_building_matches_unsorted() {
 #[test]
 fn test_sorted_geoparquet_has_a_box_for_each_row_group() {
     let output_dir = tempdir().unwrap();
-    let [plain_dir, geo_dir] = ["plain", "geo"].map(|name| output_dir.path().join(name));
-    let trip = ["--tables", "trip", "--scale-factor", "0.001"];
-    for (dir, flag) in [(&plain_dir, None), (&geo_dir, Some("--geoparquet"))] {
-        generate(dir, &trip)
+    let sorted_trip = |flag: Option<&str>| {
+        let dir = output_dir.path().join(flag.unwrap_or("plain"));
+        generate(&dir, &["--tables", "trip", "--scale-factor", "0.001"])
             .args(["--sort", "hilbert", "--parquet-row-group-bytes", "100000"])
             .args(flag)
             .assert()
             .success();
-    }
-
-    let file = Path::new("trip").join("trip.1.parquet");
-    let reader =
-        ParquetRecordBatchReaderBuilder::try_new(File::open(geo_dir.join(&file)).unwrap()).unwrap();
-    let row_groups = reader.metadata().row_groups();
-    assert!(row_groups.len() > 1, "expected several row groups");
-    for row_group in row_groups {
-        for name in ["t_pickuploc", "t_dropoffloc"] {
-            let mut columns = row_group.columns().iter();
-            let column = columns
-                .find(|column| column.column_descr().name() == name)
-                .unwrap();
-            let statistics = column.geo_statistics().expect("geospatial statistics");
-            assert!(statistics.bounding_box().is_some(), "{name} has no box");
+        dir.join("trip").join("trip.1.parquet")
+    };
+    let plain_file = sorted_trip(None);
+    for flag in ["--geoparquet", "--geoparquet=geography"] {
+        let geo_file = sorted_trip(Some(flag));
+        let reader =
+            ParquetRecordBatchReaderBuilder::try_new(File::open(&geo_file).unwrap()).unwrap();
+        let row_groups = reader.metadata().row_groups();
+        assert!(row_groups.len() > 1, "expected several row groups");
+        for row_group in row_groups {
+            for name in ["t_pickuploc", "t_dropoffloc"] {
+                let mut columns = row_group.columns().iter();
+                let column = columns
+                    .find(|column| column.column_descr().name() == name)
+                    .unwrap();
+                let statistics = column.geo_statistics().expect("geospatial statistics");
+                assert!(statistics.bounding_box().is_some(), "{name} has no box");
+            }
         }
+        assert_eq!(
+            read_parquet(&geo_file).columns(),
+            read_parquet(&plain_file).columns(),
+            "{flag} changed the rows or their order"
+        );
     }
-    assert_eq!(
-        read_parquet(&geo_dir.join(&file)).columns(),
-        read_parquet(&plain_dir.join(&file)).columns(),
-        "--geoparquet changed the rows or their order"
-    );
 }
 
 #[test]

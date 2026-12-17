@@ -48,8 +48,8 @@ Options:
           The number of threads for parallel generation, defaults to the number of CPUs [default: 8]
   -c, --parquet-compression <PARQUET_COMPRESSION>
           Parquet block compression format. Default is SNAPPY [default: SNAPPY]
-      --geoparquet
-          Write GeoParquet 2.0 files
+      --geoparquet[=<TYPE>]
+          Write GeoParquet 2.0 files [possible values: geometry, geography]
   -v, --verbose
           Verbose output (default: false)
       --stdout

@@ -465,11 +465,11 @@ class PyCanopyBenchmark(BaseBenchmark):
         return len(result), result
 
 
-def is_geoparquet(data_paths: dict[str, str]) -> bool:
-    """Whether the geometry columns are native, as in --geoparquet output, rather than WKB binary.
+def read_trip_footer(data_paths: dict[str, str]) -> bytes:
+    """Read the Parquet footer of a trip file, which holds the GeoParquet metadata.
 
-    Looks for the GeoParquet metadata in the Parquet footer of a trip file. Reads the raw bytes because
-    importing pyarrow here would break the SedonaDB workers (see "Result dumping" above).
+    Returns the raw bytes because importing pyarrow here would break the SedonaDB workers (see "Result
+    dumping" above).
     """
     path = Path(data_paths["trip"])
     file = next(path.glob("*.parquet")) if path.is_dir() else path
@@ -477,7 +477,17 @@ def is_geoparquet(data_paths: dict[str, str]) -> bool:
         f.seek(-8, os.SEEK_END)
         footer_size = int.from_bytes(f.read(4), "little")
         f.seek(-8 - footer_size, os.SEEK_END)
-        return b'"primary_column"' in f.read(footer_size)
+        return f.read(footer_size)
+
+
+def is_geoparquet(data_paths: dict[str, str]) -> bool:
+    """Whether the geometry columns are native, as in --geoparquet output, rather than WKB binary."""
+    return b'"primary_column"' in read_trip_footer(data_paths)
+
+
+def is_geography(data_paths: dict[str, str]) -> bool:
+    """Whether the geometry columns have spherical edges, as in --geoparquet=geography output."""
+    return b'"spherical"' in read_trip_footer(data_paths)
 
 
 def get_sql_queries(dialect: str, geoparquet: bool) -> dict[str, str]:
@@ -847,6 +857,13 @@ def main():
     print("Data paths:")
     for table, path in data_paths.items():
         print(f"  {table}: {path}")
+
+    # The geometry queries would fail on geography columns or report wrong distances.
+    if "trip" in data_paths and is_geography(data_paths):
+        print("Error: The data has geography columns, but this benchmark only runs the geometry queries. "
+              "Print the geography queries with: "
+              "./spatialbench-queries/print_geography_queries.py <dialect> --geoparquet")
+        sys.exit(1)
 
     # Dump normalized results (for the downstream verify job, and to bootstrap answers
     # for a new scale factor). Dumping reuses each timed run, so it is unconditional
