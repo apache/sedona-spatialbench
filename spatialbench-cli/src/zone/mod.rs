@@ -15,8 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Zone table generation module using DataFusion and remote Parquet files
+//! Zone table generation from Overture division areas on Hugging Face
 
+mod cache;
 mod config;
 mod datasource;
 mod partition;
@@ -29,36 +30,27 @@ pub mod main;
 use crate::sort::sort_by_hilbert;
 use anyhow::Result;
 use arrow::compute::concat_batches;
-use std::sync::Arc;
 
 pub use config::ZoneDfArgs;
-use datasource::ZoneDataSource;
+use datasource::load_zones;
 use partition::PartitionStrategy;
 use stats::ZoneTableStats;
-use transform::ZoneTransformer;
+use transform::{number_zones, zone_schema};
 use writer::ParquetWriter;
 
 /// Generate one part, or all parts, by collecting the whole table once and
 /// partitioning it in memory, so a part has the same rows whether it is
-/// generated alone or with the other parts.
+/// generated alone or with the other parts. Uses up to `num_threads` threads to
+/// read the source files.
 /// With `sort`, the zones are sorted by Hilbert key before they are cut
 /// into parts.
-pub async fn generate_zone_parquet(args: ZoneDfArgs, sort: bool) -> Result<()> {
+pub async fn generate_zone_parquet(args: ZoneDfArgs, sort: bool, num_threads: usize) -> Result<()> {
     let stats = ZoneTableStats::new(args.scale_factor, args.parts);
-    let datasource = ZoneDataSource::new().await?;
-    let ctx = datasource.create_context()?;
-
-    let df = datasource.load_zone_data(&ctx, args.scale_factor).await?;
-
-    // Transform without offset (we'll adjust per-part later)
-    let transformer = ZoneTransformer::new(0);
-    let df = transformer.transform(&ctx, df).await?;
 
     // Collect once
-    let schema = Arc::new(transformer.arrow_schema(&df)?);
-    let mut batches = df.collect().await?;
+    let mut batches = number_zones(&load_zones(args.scale_factor, num_threads).await?)?;
     if sort {
-        let zones = concat_batches(&schema, &batches)?;
+        let zones = concat_batches(&zone_schema(), &batches)?;
         batches = vec![sort_by_hilbert(&zones, "z_boundary", "z_zonekey")];
     }
 
@@ -92,7 +84,7 @@ pub async fn generate_zone_parquet(args: ZoneDfArgs, sort: bool) -> Result<()> {
             args.geoparquet,
         );
 
-        let writer = ParquetWriter::new(&part_args, &stats, schema.clone());
+        let writer = ParquetWriter::new(&part_args, &stats, zone_schema());
         writer.write(&partitioned_batches).await?;
     }
 

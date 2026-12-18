@@ -16,52 +16,91 @@
 // under the License.
 
 use anyhow::Result;
-use arrow::datatypes::Schema;
-use datafusion::{prelude::*, sql::TableReference};
-use log::{debug, info};
+use arrow::array::{ArrayRef, Int64Array, RecordBatch};
+use arrow::compute::{concat_batches, sort_to_indices, take_record_batch};
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use std::sync::Arc;
 
-pub struct ZoneTransformer {
-    offset: i64,
+/// Rows in each batch that is passed to the Parquet writer.
+const BATCH_ROWS: usize = 8192;
+
+/// Schema of the zone table.
+///
+/// `z_name` is `Utf8`, unlike the other text columns. Parquet files store this
+/// schema, so changing the type would change their bytes.
+pub fn zone_schema() -> SchemaRef {
+    let text = |name| Field::new(name, DataType::Utf8View, false);
+    Arc::new(Schema::new(vec![
+        Field::new("z_zonekey", DataType::Int64, false),
+        text("z_gersid"),
+        text("z_country"),
+        text("z_region"),
+        Field::new("z_name", DataType::Utf8, false),
+        text("z_subtype"),
+        Field::new("z_boundary", DataType::BinaryView, true),
+    ]))
 }
 
-impl ZoneTransformer {
-    pub fn new(offset: i64) -> Self {
-        Self { offset }
+/// Schema of the zone table before its rows are numbered: [`zone_schema`]
+/// without `z_zonekey`.
+pub fn unnumbered_schema() -> SchemaRef {
+    Arc::new(Schema::new(zone_schema().fields()[1..].to_vec()))
+}
+
+/// Sorts the zones by `z_gersid`, which is unique, and numbers them from 1 in
+/// that order as `z_zonekey`.
+pub fn number_zones(zones: &[RecordBatch]) -> Result<Vec<RecordBatch>> {
+    // Boundaries are in a view array, so this moves 16 byte views and does not
+    // copy the boundaries themselves.
+    let zones = concat_batches(&unnumbered_schema(), zones)?;
+    let order = sort_to_indices(zones.column(0), None, None)?;
+
+    (0..order.len())
+        .step_by(BATCH_ROWS)
+        .map(|start| {
+            let end = order.len().min(start + BATCH_ROWS);
+            let rows = take_record_batch(&zones, &order.slice(start, end - start))?;
+            let keys = Int64Array::from_iter_values(start as i64 + 1..=end as i64);
+            let mut columns: Vec<ArrayRef> = vec![Arc::new(keys)];
+            columns.extend_from_slice(rows.columns());
+            Ok(RecordBatch::try_new(zone_schema(), columns)?)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::{AsArray, BinaryViewArray, StringArray, StringViewArray};
+    use arrow::datatypes::Int64Type;
+
+    /// Returns a batch of zones whose other columns hold the id, so a test can
+    /// see that they moved together.
+    fn zones(ids: &[String]) -> RecordBatch {
+        let text = || -> ArrayRef { Arc::new(StringViewArray::from_iter_values(ids)) };
+        let name = Arc::new(StringArray::from_iter_values(ids));
+        let boundary = Arc::new(BinaryViewArray::from_iter_values(ids));
+        let columns = vec![text(), text(), text(), name, text(), boundary];
+        RecordBatch::try_new(unnumbered_schema(), columns).unwrap()
     }
 
-    pub async fn transform(&self, ctx: &SessionContext, df: DataFrame) -> Result<DataFrame> {
-        ctx.register_table(TableReference::bare("zone_filtered"), df.into_view())?;
-        debug!("Registered filtered data as 'zone_filtered' table");
+    #[test]
+    fn zones_are_numbered_in_id_order() {
+        // 7919 is prime, so this visits every id once, out of order.
+        let total = 2 * BATCH_ROWS + 1;
+        let ids: Vec<_> = (0..total)
+            .map(|i| format!("{:08}", i * 7919 % total))
+            .collect();
+        let batches = number_zones(&[zones(&ids[..5000]), zones(&ids[5000..])]).unwrap();
 
-        let sql = format!(
-            r#"
-            SELECT
-              CAST(ROW_NUMBER() OVER (ORDER BY id) + {} AS BIGINT) AS z_zonekey,
-              COALESCE(id, '')            AS z_gersid,
-              COALESCE(country, '')       AS z_country,
-              COALESCE(region,  '')       AS z_region,
-              COALESCE(names.primary, '') AS z_name,
-              COALESCE(subtype, '')       AS z_subtype,
-              geometry                    AS z_boundary
-            FROM zone_filtered
-            "#,
-            self.offset
-        );
+        let rows: Vec<_> = batches.iter().map(|b| b.num_rows()).collect();
+        assert_eq!(rows, [BATCH_ROWS, BATCH_ROWS, 1]);
 
-        debug!("Executing SQL transformation with offset: {}", self.offset);
-        let df = ctx.sql(&sql).await?;
-        info!("SQL transformation completed successfully");
-
-        Ok(df)
-    }
-
-    pub fn arrow_schema(&self, df: &DataFrame) -> Result<Schema> {
-        Ok(Schema::new(
-            df.schema()
-                .fields()
-                .iter()
-                .map(|f| f.as_ref().clone())
-                .collect::<Vec<_>>(),
-        ))
+        let table = concat_batches(&zone_schema(), &batches).unwrap();
+        let keys = table.column(0).as_primitive::<Int64Type>();
+        assert!(keys.values().iter().copied().eq(1..=total as i64));
+        let sorted: Vec<_> = (0..total).map(|i| format!("{i:08}")).collect();
+        let columns = table.project(&[1, 2, 3, 4, 5, 6]).unwrap();
+        assert_eq!(columns, zones(&sorted));
     }
 }
