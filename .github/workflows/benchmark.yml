@@ -95,7 +95,7 @@ env:
   QUERY_TIMEOUT: ${{ github.event.inputs.timeout || '600' }}
   # Hugging Face dataset for benchmark data
   HF_DATASET: apache-sedona/spatialbench
-  HF_DATA_VERSION: v0.1.0
+  HF_DATA_VERSION: v0.3.0
 
 jobs:
   # Parse scale factors into a JSON array for matrix strategy
