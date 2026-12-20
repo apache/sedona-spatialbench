@@ -466,6 +466,7 @@ impl Cli {
             self.parquet_compression,
             self.sort == SortOrder::Hilbert,
             self.geoparquet,
+            self.num_threads,
         )
         .await
     }

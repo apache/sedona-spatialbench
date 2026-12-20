@@ -115,6 +115,8 @@ The Zone table uses **scale factor–aware generation** so that zone granularity
 
 This tiered scaling reflects **geometry complexity** and **area distributions** observed in the Overture `division_area` dataset which represents administrative boundaries, release version 2025-08-20.1.
 
+The generator downloads this dataset, about 3 GB of Parquet files, from Hugging Face the first time it builds the Zone table. It keeps the files in `spatialbench` in the system's temporary directory and reads them from there on later runs. The system may delete them, for example on a reboot, and the next run then downloads them again. `TMPDIR` can change their location, for example to a disk directory on Linux systems that keep the temporary directory in memory.
+
 ![image.png](docs/image/datasets-schema.png)
 
 ### Geographic Coverage
