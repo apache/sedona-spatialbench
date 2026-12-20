@@ -55,23 +55,19 @@ the answer parquet (types) and that csv (values) and compares them.
 
 Most queries are bounded to at most 100 rows (see #124), so the fixtures are tiny. The one
 exception is **Q4**, which groups the top-1000 tipped trips by zone and returns one row per
-zone (~260 at SF1, ~240 at SF10); it is inherently small and bounded (never more than the
+zone (235 at SF1 and at SF10); it is inherently small and bounded (never more than the
 number of zones touched by 1000 trips) but is not capped at 100.
 
 ## How they are generated
 
-- **Data version 1:** the answers are for the Hugging Face v0.1.0 data, which the benchmark
-  downloads. Data version 2 (`spatialbench::DATA_VERSION`) changes the trip and building
-  tables, so the answers need regenerating when version 2 data is published.
+- **Data version 2:** the answers are for the Hugging Face v0.3.0 data (data version 2,
+  `spatialbench::DATA_VERSION`), which the benchmark downloads.
 - **SedonaDB is the reference oracle** — the answers are the output of the canonical
-  SedonaDB dialect on the SpatialBench dataset, produced by the benchmark run in CI (the
-  `--result-dir` dumps), not on a local machine.
-- **SF1** was generated with SedonaDB 0.4.0.
-- **SF10** was generated with SedonaDB 0.3.0. SedonaDB 0.4.0 cannot compute Q5 at SF10 —
-  its grouped convex-hull aggregation spills >100 GB and aborts
-  ([apache/sedona-db#1077](https://github.com/apache/sedona-db/issues/1077)) — while 0.3.0
-  computes it in modest space. The two versions produce identical results for the other 11
-  queries at SF10, so the values are version-independent; only Q5's feasibility differs.
+  SedonaDB dialect on the SpatialBench dataset, from the benchmark's `--result-dir` dumps
+  in the same setup as CI (Ubuntu, Python 3.11 and the workflow's install lines), not on a
+  local machine.
+- **SF1** was generated with SedonaDB 0.5.0.
+- **SF10** was generated with SedonaDB 0.5.0.
 - **Cross-check:** the correctness verify job runs every participating engine against these
   answers, so each committed answer is independently validated by the other engines (e.g.
   DuckDB) wherever they can compute the query.
@@ -99,6 +95,9 @@ Columns are compared by position (engines name columns differently, e.g.
   (`rtol=1e-6`, `atol=1e-9`) to absorb cross-engine floating-point differences.
   IoU uses `atol=1e-5`, because it is a ratio of small lon/lat areas and engines
   compute those areas with different rounding.
+  The averages `avg_distance` and `avg_fare` use `atol=1e-6`: data version 2 stores
+  `t_distance` and `t_fare` as `decimal(15, 2)`, and SedonaDB's AVG returns a decimal
+  with 4 more places, truncated, while the other engines return a double.
 - The final row may legitimately differ across engines when a float metric ties near
   the `LIMIT` boundary; a within-tolerance boundary difference is treated as a pass.
 
