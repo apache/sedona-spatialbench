@@ -109,9 +109,9 @@ The Zone table uses **scale factor–aware generation** so that zone granularity
 | Scale Factor (SF) | Zone Subtypes Included                     | Zone Cardinality |
 |-------------------|--------------------------------------------|------------------|
 | [0, 10)           | microhood, macrohood, county               | 156,095          |
-| [10, 100)         | + neighborhood                             | 455,711          |
-| [100, 1000)       | + localadmin, locality, region, dependency | 1,035,371        |
-| [1000+)           | + country                                  | 1,035,749        |
+| [10, 100)         | + neighborhood                             | 454,710          |
+| [100, 1000)       | + localadmin, locality, region, dependency | 1,033,509        |
+| [1000+)           | + country                                  | 1,033,728        |
 
 This tiered scaling reflects **geometry complexity** and **area distributions** observed in the Overture `division_area` dataset which represents administrative boundaries, release version 2025-08-20.1.
 
