@@ -54,9 +54,9 @@ SpatialBench tables:
 | **Scale Factor (SF)** | **Zone Subtypes Included** | **Zone Cardinality** |
 |----------------------|----------------------------|---------------------|
 | [0, 10) | microhood, macrohood, county | 156,095 |
-| [10, 100) | + neighborhood | 455,711 |
-| [100, 1000) | + localadmin, locality, region, dependency | 1,035,371 |
-| [1000+) | + country | 1,035,749 |
+| [10, 100) | + neighborhood | 454,710 |
+| [100, 1000) | + localadmin, locality, region, dependency | 1,033,509 |
+| [1000+) | + country | 1,033,728 |
 
 ![schema](image/datasets-schema.png)
 
