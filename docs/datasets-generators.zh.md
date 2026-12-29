@@ -54,9 +54,9 @@ SpatialBench 包含以下表：
 | **规模因子（SF）** | **包含的 Zone 子类型** | **Zone 数量** |
 |----------------------|----------------------------|---------------------|
 | [0, 10) | microhood、macrohood、county | 156,095 |
-| [10, 100) | + neighborhood | 455,711 |
-| [100, 1000) | + localadmin、locality、region、dependency | 1,035,371 |
-| [1000+) | + country | 1,035,749 |
+| [10, 100) | + neighborhood | 454,710 |
+| [100, 1000) | + localadmin、locality、region、dependency | 1,033,509 |
+| [1000+) | + country | 1,033,728 |
 
 ![schema](image/datasets-schema.png)
 
