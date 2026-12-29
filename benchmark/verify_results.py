@@ -34,7 +34,7 @@ Comparison semantics come from the canonical answer schema — the committed
   * timestamps: exact (parsed, format-independent)
   * strings: exact
   * floating-point metrics (distances, areas, IoU, seconds): rtol=1e-6, atol=1e-9
-    (atol=1e-5 on IoU)
+    (atol=1e-5 on IoU, atol=1e-6 on the averages avg_distance and avg_fare)
   * a within-tolerance tie confined to the final row of a *capped* LIMIT query is
     tolerated (float ordering metrics can tie across the LIMIT boundary and swap
     the last row's identity); this exception never applies to non-LIMIT queries,
@@ -86,6 +86,12 @@ DURATION_ATOL = 1e-3
 # absolute tolerance instead.
 IOU_COLUMN = "iou"
 IOU_ATOL = 1e-5
+
+# Data version 2 stores t_distance and t_fare as decimal(15, 2). SedonaDB's AVG of
+# a decimal is a decimal with 4 more places, truncated, while the other engines
+# return a double, so these averages differ by less than 1e-6.
+DECIMAL_AVG_COLUMNS = {"avg_distance", "avg_fare"}
+DECIMAL_AVG_ATOL = 1e-6
 
 # Verdicts that must fail CI: a wrong value, a result that reported success but is
 # missing, or a result file that exists but cannot be read/compared.
@@ -144,12 +150,15 @@ def compare(answer: pd.DataFrame, result: pd.DataFrame, rtol: float, atol: float
         if kind == "float":
             # SedonaDB truncates interval averages to milliseconds, so a duration
             # column (named *_seconds) can differ from a full-precision engine by up
-            # to ~1 ms. Allow that as an absolute tolerance on duration columns, and
-            # IOU_ATOL on IoU; other float metrics keep the tight default.
+            # to ~1 ms. Allow that as an absolute tolerance on duration columns,
+            # IOU_ATOL on IoU and DECIMAL_AVG_ATOL on the decimal averages; other
+            # float metrics keep the tight default.
             if str(name).endswith(DURATION_SUFFIX):
                 col_atol = max(atol, DURATION_ATOL)
             elif str(name) == IOU_COLUMN:
                 col_atol = max(atol, IOU_ATOL)
+            elif str(name) in DECIMAL_AVG_COLUMNS:
+                col_atol = max(atol, DECIMAL_AVG_ATOL)
             else:
                 col_atol = atol
             va = pd.to_numeric(a, errors="coerce").to_numpy(dtype=float)
